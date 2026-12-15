@@ -1,4 +1,4 @@
-"""Meeting Assistant — transcrição local (faster-whisper) + ata via LLM local (Ollama).
+"""Meeting Assistant — transcrição local (faster-whisper) + ata via llama.cpp local.
 
 Modos:
   - Arquivo de áudio (.mp3/.wav/.m4a/.mp4...)  -> transcrição -> ata
@@ -19,8 +19,6 @@ import re
 import sys
 import threading
 import traceback
-import urllib.error
-import urllib.request
 import wave
 from dataclasses import dataclass
 
@@ -85,10 +83,6 @@ DEFAULT_CONFIG = {
     "file_max_chunk_s": 25,
     "mic_max_chunk_s": 15,
     "mic_silence_s": 0.7,
-    "ollama_url": "http://127.0.0.1:11434",
-    "llm_model": "hf.co/unsloth/Qwen3-4B-Instruct-2507-GGUF:Q4_K_M",
-    "num_ctx": 8192,
-    "chunk_tokens": 2500,
     "ata_language": "português",
     "output_dir": "atas",
 }
@@ -127,14 +121,6 @@ def resolve_whisper_model(name):
 
 
 # --------------------------------------------------------------------------- Utils
-CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
-
-
-def est_tokens(text):
-    cjk = len(CJK_RE.findall(text))
-    return cjk + (len(text) - cjk) / 3.5
-
-
 def hms(sec):
     sec = int(max(0, sec))
     return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
@@ -194,8 +180,8 @@ class Transcriber:
         last = None
         for device, ctype in tries:
             try:
-                status(f"Carregando Whisper ({model_name}) em {device}… (1ª vez baixa ~800 MB)")
-                self.model = WhisperModel(model_name, device=device, compute_type=ctype)
+                status(f"Carregando Whisper ({model_name}) em {device}…")
+                self.model = WhisperModel(model_name, device=device, compute_type=ctype, local_files_only=True)
                 self.device = device
                 log.info("Whisper carregado: %s %s %s", model_name, device, ctype)
                 return
@@ -448,41 +434,6 @@ def list_input_devices():
     return out, default_in
 
 
-# --------------------------------------------------------------------------- LLM (Ollama)
-_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-ATA_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "titulo": {"type": "string"},
-        "resumo": {"type": "string"},
-        "topicos": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {"titulo": {"type": "string"}, "resumo": {"type": "string"}},
-                "required": ["titulo", "resumo"],
-            },
-        },
-        "decisoes": {"type": "array", "items": {"type": "string"}},
-        "acoes": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "responsavel": {"type": "string"},
-                    "tarefa": {"type": "string"},
-                    "prazo": {"type": "string"},
-                },
-                "required": ["responsavel", "tarefa", "prazo"],
-            },
-        },
-        "proximos_passos": {"type": "array", "items": {"type": "string"}},
-        "pendencias": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": ["titulo", "resumo", "topicos", "decisoes", "acoes", "proximos_passos", "pendencias"],
-}
-
 LABELS = {
     "português": dict(resumo="Resumo", topicos="Tópicos", decisoes="Decisões",
                       acoes="Ações e responsáveis", resp="Responsável", tarefa="Tarefa",
@@ -498,232 +449,27 @@ LABELS = {
 }
 
 
-def system_prompt(lang):
-    L = LABELS.get(lang, LABELS["português"])
-    return (
-        "Você é um secretário executivo que redige atas de reunião.\n"
-        "A transcrição foi gerada por reconhecimento de fala automático e pode MISTURAR português, "
-        "inglês e chinês, com erros de reconhecimento. Cada linha tem [tempo] [idioma] fala. "
-        "Não há identificação de falantes.\n"
-        "Regras:\n"
-        f"- Escreva TODO o conteúdo do JSON em {lang}, traduzindo falas de outros idiomas. "
-        "Mantenha nomes próprios, siglas, códigos de peça e termos técnicos como aparecem.\n"
-        "- Responsável: atribua só quando a transcrição indicar claramente quem fará "
-        f"(nome citado, 'fica com o X', 'X vai…'). Se alguém assume em 1ª pessoa sem nome, use \"{L['ni']}\". "
-        f"Caso contrário use \"{L['nd']}\".\n"
-        f"- Prazo: só se mencionado; senão \"{L['nd']}\".\n"
-        "- Decisões: apenas o que foi efetivamente decidido/acordado.\n"
-        "- Não invente nada. Ignore conversa paralela e trechos sem sentido.\n"
-        "- Seja conciso e objetivo."
-    )
-
-
 class LLMError(RuntimeError):
     pass
 
 
-def ollama_request(cfg, path, body=None, timeout=1800):
-    url = cfg["ollama_url"].rstrip("/") + path
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    try:
-        with _NO_PROXY.open(req, timeout=timeout) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        raise LLMError(f"Ollama HTTP {e.code}: {e.read().decode(errors='ignore')[:300]}")
-    except (urllib.error.URLError, OSError) as e:
-        raise LLMError(f"Ollama não acessível em {cfg['ollama_url']} ({e})")
-
-
-def ollama_check(cfg):
-    try:
-        tags = ollama_request(cfg, "/api/tags", timeout=5)
-    except LLMError as e:
-        return False, f"{e}. Abra o Ollama."
-    want = cfg["llm_model"].lower()
-    if ":" not in want:
-        want += ":latest"
-    names = [m.get("name", "").lower() for m in tags.get("models", [])]
-    if want not in names:
-        return False, f"Modelo não encontrado no Ollama. Rode: ollama pull {cfg['llm_model']}"
-    return True, f"Ollama OK ({cfg['llm_model']})"
-
-
-def normalize_ata(d):
-    out = {
-        "titulo": str(d.get("titulo", "")).strip(),
-        "resumo": str(d.get("resumo", "")).strip(),
-        "topicos": [], "decisoes": [], "acoes": [], "proximos_passos": [], "pendencias": [],
-    }
-    for t in d.get("topicos", []) or []:
-        if isinstance(t, dict):
-            out["topicos"].append({"titulo": str(t.get("titulo", "")), "resumo": str(t.get("resumo", ""))})
-    for k in ("decisoes", "proximos_passos", "pendencias"):
-        out[k] = [str(x).strip() for x in (d.get(k) or []) if str(x).strip()]
-    for a in d.get("acoes", []) or []:
-        if isinstance(a, dict):
-            out["acoes"].append({k: str(a.get(k, "")).strip() for k in ("responsavel", "tarefa", "prazo")})
-    return out
-
-
-ATA_SKELETON = json.dumps({
-    "titulo": "...", "resumo": "...",
-    "topicos": [{"titulo": "...", "resumo": "..."}],
-    "decisoes": ["..."],
-    "acoes": [{"responsavel": "...", "tarefa": "...", "prazo": "..."}],
-    "proximos_passos": ["..."], "pendencias": ["..."],
-}, ensure_ascii=False)
-
-
-def ata_vazia(a):
-    return not (a["titulo"] or a["resumo"] or any(
-        a[k] for k in ("topicos", "decisoes", "acoes", "proximos_passos", "pendencias")))
-
-
-def _parse_ata(text):
-    """Extrai o JSON da resposta (tolera texto/```json em volta e objeto embrulhado {"ata": {...}})."""
-    text = (text or "").strip()
-    i, j = text.find("{"), text.rfind("}")
-    if i < 0 or j <= i:
-        raise ValueError("sem objeto JSON na resposta")
-    d = json.loads(text[i:j + 1])
-    if not isinstance(d, dict):
-        raise ValueError("JSON não é um objeto")
-    d = {str(k).strip().lower(): v for k, v in d.items()}
-    if "titulo" not in d and "resumo" not in d and len(d) == 1 and isinstance(next(iter(d.values())), dict):
-        d = {str(k).strip().lower(): v for k, v in next(iter(d.values())).items()}
-    return normalize_ata(d)
-
-
-def llm_json(cfg, lang, user_msg):
-    """Pede a ata ao Ollama. 'think': false é necessário: o Ollama marca o Qwen3-Instruct como
-    modelo com raciocínio e, sem isso, a resposta estruturada pode vir vazia."""
-    msgs = [{"role": "system", "content": system_prompt(lang)}, {"role": "user", "content": user_msg}]
-    hint = ("\n\nResponda SOMENTE com um objeto JSON neste formato (preencha tudo a partir da "
-            f"transcrição; listas podem ter vários itens):\n{ATA_SKELETON}")
-    attempts = [  # (format, temperatura, dica de formato no prompt)
-        (ATA_SCHEMA, 0.2, False),
-        ("json", 0.2, True),
-        (None, 0.1, True),
-    ]
-    last, send_think = None, True
-    for fmt, temp, with_hint in attempts:
-        body = {
-            "model": cfg["llm_model"],
-            "messages": msgs if not with_hint else
-            [msgs[0], {"role": "user", "content": user_msg + hint}],
-            "stream": False,
-            "keep_alive": "2m",
-            "options": {"temperature": temp, "num_ctx": cfg["num_ctx"], "num_predict": 3000},
-        }
-        if fmt is not None:
-            body["format"] = fmt
-        if send_think:
-            body["think"] = False
-        try:
-            resp = ollama_request(cfg, "/api/chat", body)
-        except LLMError as e:
-            if send_think and "think" in str(e).lower():  # Ollama antigo / modelo sem suporte a 'think'
-                send_think = False
-                body.pop("think", None)
-                resp = ollama_request(cfg, "/api/chat", body)
-            else:
-                raise
-        msg = resp.get("message", {}) or {}
-        content, thinking = msg.get("content", "") or "", msg.get("thinking", "") or ""
-        log.info("LLM format=%s done=%s eval=%s prompt=%s content=%d chars thinking=%d chars | %s",
-                 "schema" if isinstance(fmt, dict) else fmt, resp.get("done_reason"),
-                 resp.get("eval_count"), resp.get("prompt_eval_count"), len(content), len(thinking),
-                 content[:300].replace("\n", " "))
-        if resp.get("done_reason") == "length":
-            last = "resposta cortada (limite de tokens)"
-            continue
-        texts = [t for t in (content, thinking) if t.strip()]
-        if not texts:
-            last = "resposta vazia"
-        for text in texts:
-            try:
-                ata = _parse_ata(text)
-            except (ValueError, json.JSONDecodeError, AttributeError) as e:
-                last = e
-                continue
-            if ata_vazia(ata):
-                last = "a LLM devolveu a ata vazia"
-                continue
-            return ata
-        log.warning("Resposta inútil do LLM (%s): %s", last, (content or thinking)[:500])
-    raise LLMError(f"A LLM não gerou uma ata válida ({last}). Detalhes em meeting_assistant.log.")
-
-
-def chunk_lines(lines, budget):
-    chunks, cur, cur_t = [], [], 0.0
-    for ln in lines:
-        t = est_tokens(ln) + 1
-        if cur and cur_t + t > budget:
-            chunks.append(cur)
-            cur, cur_t = [], 0.0
-        cur.append(ln)
-        cur_t += t
-    if cur:
-        chunks.append(cur)
-    return chunks
-
-
 def generate_ata(lines, cfg, lang, status):
-    """Map-reduce: extrai por trecho e consolida, respeitando o contexto do modelo."""
-    chunks = chunk_lines(lines, cfg["chunk_tokens"])
-    if not chunks:
-        raise LLMError("Transcrição vazia.")
-    try:
-        if len(chunks) == 1:
-            status("Gerando ata…")
-            return llm_json(cfg, lang, "Redija a ata desta reunião a partir da transcrição:\n\n" + "\n".join(chunks[0]))
+    # Keep the legacy desktop minutes entry point on the same local runtime.
+    import tempfile
+    from pathlib import Path
+    from mover_minutes import generate_minutes
+    from mover_mvp import gpu_slot, import_rows, source_root
 
-        parts = []
-        for i, ch in enumerate(chunks, 1):
-            status(f"Ata: analisando trecho {i}/{len(chunks)}…")
-            parts.append(llm_json(
-                cfg, lang,
-                f"Trecho {i} de {len(chunks)} de uma reunião. Extraia as informações deste trecho "
-                "(título e resumo referem-se só a ele):\n\n" + "\n".join(ch),
-            ))
+    output = Path(APP_DIR) / cfg["output_dir"]
+    output.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="ata-", dir=output))
+    with gpu_slot(source_root()):
+        return generate_minutes(import_rows(lines), lang, work, threading.Event(), status)
 
-        budget = int(cfg["num_ctx"] * 0.45)
-        rnd = 0
-        while len(parts) > 1:
-            rnd += 1
-            groups, cur, cur_t = [], [], 0.0
-            for p in parts:
-                t = est_tokens(json.dumps(p, ensure_ascii=False))
-                if len(cur) >= 2 and cur_t + t > budget:
-                    groups.append(cur)
-                    cur, cur_t = [], 0.0
-                cur.append(p)
-                cur_t += t
-            if cur:
-                groups.append(cur)
-            merged = []
-            for j, g in enumerate(groups, 1):
-                if len(g) == 1:
-                    merged.append(g[0])
-                    continue
-                status(f"Ata: consolidando (rodada {rnd}, grupo {j}/{len(groups)})…")
-                body = "\n\n".join(
-                    f"### Parte {k}\n{json.dumps(p, ensure_ascii=False)}" for k, p in enumerate(g, 1))
-                merged.append(llm_json(
-                    cfg, lang,
-                    "Abaixo estão extrações parciais (JSON) de trechos CONSECUTIVOS da mesma reunião. "
-                    "Consolide numa ata única: una tópicos repetidos, remova duplicatas, mantenha todas "
-                    "as ações distintas com seus responsáveis e prazos, escreva um título geral e um "
-                    "resumo geral de 3 a 6 frases.\n\n" + body,
-                ))
-            parts = merged
-        return parts[0]
-    finally:
-        try:  # libera a VRAM
-            ollama_request(cfg, "/api/generate", {"model": cfg["llm_model"], "keep_alive": 0}, timeout=30)
-        except LLMError:
-            pass
+
+def local_minutes_check():
+    from mover_mvp import runtime_status
+    return runtime_status()
 
 
 def render_md(ata, lang, meta):
@@ -748,6 +494,10 @@ def render_md(ata, lang, meta):
         md.append("—")
     md += ["", f"## {L['prox']}"]
     md += [f"- {p}" for p in ata["proximos_passos"]] or ["—"]
+    if ata.get("propostas"):
+        title = {"English": "Proposals", "中文": "提案"}.get(lang, "Propostas")
+        md += ["", f"## {title}"]
+        md += [f"- {proposal}" for proposal in ata["propostas"]]
     md += ["", f"## {L['pend']}"]
     md += [f"- {p}" for p in ata["pendencias"]] or ["—"]
     return "\n".join(md) + "\n"
@@ -799,7 +549,7 @@ def main():
             ttk.Label(root, textvariable=self.status, anchor="w", padding=6).pack(fill="x")
 
             self._load_mics()
-            threading.Thread(target=lambda: self.set_status(ollama_check(self.cfg)[1]), daemon=True).start()
+            threading.Thread(target=lambda: self.set_status(local_minutes_check()[1]), daemon=True).start()
             root.protocol("WM_DELETE_WINDOW", self.on_close)
             root.after(100, self._poll)
 
@@ -984,7 +734,7 @@ def main():
                 self.set_status("Nenhuma fala reconhecida.")
                 self.ui_q.put(("info", "Nenhuma fala reconhecida no áudio."))
                 return
-            ok, msg = ollama_check(self.cfg)
+            ok, msg = local_minutes_check()
             if not ok:
                 self.set_status(msg)
                 self.ui_q.put(("error", f"Transcrição salva em:\n{base}_transcricao.txt\n\n"

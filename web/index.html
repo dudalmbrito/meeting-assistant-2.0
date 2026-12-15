@@ -265,7 +265,7 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
     <ul class="hist" id="hist"></ul>
     <div class="side-foot">
       <div class="health"><span class="dot" id="srvDot"></span><span id="srvTxt">Conectando…</span></div>
-      <div class="health"><span class="dot" id="olDot"></span><span id="olTxt">Ollama…</span></div>
+      <div class="health"><span class="dot" id="olDot"></span><span id="olTxt">llama.cpp…</span></div>
       <button class="btn ghost sm" id="folderBtn" style="justify-content:flex-start;padding-left:4px"><svg class="i"><use href="#i-folder"/></svg>Abrir pasta das atas</button>
     </div>
   </aside>
@@ -292,7 +292,7 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
           <div class="card rec-card">
             <div class="card-ic red"><svg class="i"><use href="#i-mic"/></svg></div>
             <h3>Gravar ao vivo</h3>
-            <p>Transcreve enquanto a reunião acontece, em português, inglês e chinês. Ao parar, a ata é gerada.</p>
+            <p>Transcreve enquanto a reunião acontece, em português, inglês e chinês. Ao parar, a transcrição provisória é substituída pela versão final com falantes anônimos.</p>
             <div class="field">
               <label for="micSel">Microfone</label>
               <select id="micSel"></select>
@@ -375,13 +375,13 @@ const L = {
 };
 const PHASES = {
   starting:["Iniciando",""], decoding:["Lendo áudio",""], loading:["Carregando modelo",""],
-  transcribing:["Transcrevendo",""], recording:["Gravando","rec"], stopping:["Finalizando","rec"],
+  diarizing:["Identificando falantes",""], transcribing:["Transcrevendo",""], recording:["Gravando","rec"], stopping:["Finalizando","rec"],
   loaded:["Transcrição carregada",""], ata:["Gerando ata",""], done:["Concluído","ok"],
   error:["Erro","err"], cancelled:["Cancelado","idle"], empty:["Sem fala","idle"], idle:["Parado","idle"],
   uploading:["Enviando arquivo",""], hist:["Salva","ok"], "hist-noata":["Sem ata","idle"],
 };
-const BUSY = new Set(["starting","decoding","loading","transcribing","recording","stopping","loaded","ata","uploading"]);
-const TR_PHASES = new Set(["starting","decoding","loading","transcribing","recording","stopping","loaded","uploading"]);
+const BUSY = new Set(["starting","decoding","loading","transcribing","diarizing","recording","stopping","loaded","ata","uploading"]);
+const TR_PHASES = new Set(["starting","decoding","loading","transcribing","diarizing","recording","stopping","loaded","uploading"]);
 
 let info = null, live = null, hist = [], view = {mode:"start"}, timerId = null;
 let lang = store.get("ma.lang", null);
@@ -425,9 +425,9 @@ async function loadInfo() {
   try {
     info = await req("/api/info");
   } catch (e) { return }
-  $("#olDot").className = "dot " + (info.ollama.ok ? "ok" : "bad");
-  $("#olTxt").textContent = info.ollama.ok ? "Ollama pronto" : "Ollama indisponível";
-  $("#olTxt").title = info.ollama.msg;
+  $("#olDot").className = "dot " + (info.llama_cpp.ok ? "ok" : "bad");
+  $("#olTxt").textContent = info.llama_cpp.ok ? "Vulkan configurado" : "llama.cpp indisponível";
+  $("#olTxt").title = info.llama_cpp.msg;
   $("#pillWhisper").textContent = "Whisper " + info.whisper_model;
   $("#pillLlm").textContent = info.llm_model.split("/").pop().replace(/-GGUF/i, "");
   if (!lang || !info.languages.includes(lang)) lang = info.ata_language;
@@ -495,7 +495,7 @@ async function openHist(id) {
   $("#title").textContent = a?.titulo || id;
   $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).join(" · ") : id;
   setProgress(a ? "hist" : "hist-noata", a ? "Reunião salva" : "A transcrição está salva, mas ainda não tem ata.", null);
-  renderTranscript(m.lines, false);
+  renderTranscript(m.lines, false, m.transcript_partial);
   renderAta(a, a ? null : "noata");
   setActions(id, m.files, !!a);
   renderHistory();
@@ -530,6 +530,10 @@ function onEvent(ev) {
       if (!live) return; live.lines.push(ev.line);
       if (view.mode === "live") appendLine(ev.line);
       break;
+    case "transcript":
+      if (!live) return; live.lines = ev.lines; live.transcript_partial = ev.partial;
+      if (view.mode === "live") renderTranscript(live.lines, true, ev.partial);
+      break;
     case "ata":
       if (!live) return; live.ata = ev.ata; live.md = ev.md; live.id = ev.id;
       if (view.mode === "live") { renderAta(ev.ata); renderHeaderLive(); }
@@ -543,7 +547,7 @@ function renderLive() {
   if (!live) return;
   renderHeaderLive();
   renderProgressLive();
-  renderTranscript(live.lines, true);
+  renderTranscript(live.lines, true, live.transcript_partial);
   renderAta(live.ata, live.ata ? null : ataPlaceholder());
 }
 function renderHeaderLive() {
@@ -594,7 +598,7 @@ function setProgress(phase, status, progress) {
 
   const isLive = view.mode === "live";
   $("#stopBtn").classList.toggle("hidden", !(isLive && phase === "recording"));
-  $("#cancelBtn").classList.toggle("hidden", !(isLive && live?.kind === "file" && ["decoding","transcribing"].includes(phase)));
+  $("#cancelBtn").classList.toggle("hidden", !(isLive && live?.kind === "file" && ["decoding","transcribing","diarizing","ata"].includes(phase)));
   const timing = isLive && (phase === "recording" || phase === "stopping") && live?.rec_started;
   $("#recTimer").classList.toggle("hidden", !timing);
   clearInterval(timerId);
@@ -619,19 +623,19 @@ function renderLiveItem() {
 $("#liveItem").addEventListener("click", showLive);
 
 /* ------------------------------------------------------------------ transcrição */
-const LINE_RE = /^\[(\d+:\d+:\d+)\]\s*\[([\w-]+)\]\s*(.*)$/;
+const LINE_RE = /^\[(\d+:\d+:\d+|--:--:--)\]\s*\[([\w?-]+)\]\s*(?:\[([\w?-]+)\]\s*)?(.*)$/;
 function lineEl(raw, fresh) {
   const m = raw.match(LINE_RE);
   const div = document.createElement("div");
   div.className = "ln" + (fresh ? " new" : "");
-  const [ts, lg, tx] = m ? [m[1].replace(/^00:/, ""), m[2], m[3]] : ["", "", raw];
+  const [ts, lg, tx] = m ? [m[1].replace(/^00:/, ""), m[2], (m[3] ? m[3] + " · " : "") + m[4]] : ["", "", raw];
   const key = ["pt","en","zh"].includes(lg) ? lg : "other";
   div.dataset.lang = key; div.dataset.text = tx.toLowerCase();
   div.innerHTML = `<span class="ts">${esc(ts)}</span><span class="lang ${key}">${esc(lg || "—")}</span><span class="tx">${esc(tx)}</span>`;
   applyFilter(div);
   return div;
 }
-function renderTranscript(lines, isLive) {
+function renderTranscript(lines, isLive, partial = false) {
   const tr = $("#tr");
   tr.innerHTML = "";
   if (!lines.length) {
@@ -641,6 +645,11 @@ function renderTranscript(lines, isLive) {
     tr.innerHTML = `<div class="empty-state"><div><div class="ic">${icon("i-wave")}</div><b>${esc(msg[0])}</b>${esc(msg[1])}</div></div>`;
   } else {
     const frag = document.createDocumentFragment();
+    if (partial) {
+      const warning = document.createElement("p");
+      warning.textContent = "Transcrição parcial · consulte o texto original e os avisos no JSON.";
+      frag.append(warning);
+    }
     lines.forEach(l => frag.append(lineEl(l, false)));
     tr.append(frag);
     if (isLive) tr.scrollTop = tr.scrollHeight;
@@ -733,12 +742,25 @@ function renderAta(a, placeholder) {
   h += sec(T.topicos, a.topicos?.length, a.topicos?.length ? `<div class="topics">${a.topicos.map(t => `<div class="topic"><b>${esc(t.titulo)}</b><p>${esc(t.resumo)}</p></div>`).join("")}</div>` : dash);
   h += sec(T.prox, a.proximos_passos?.length, a.proximos_passos?.length ? `<ul class="list next">${a.proximos_passos.map((p, i) => `<li><span class="ic">${i + 1}</span><span>${esc(p)}</span></li>`).join("")}</ul>` : dash);
   h += sec(T.pend, a.pendencias?.length, a.pendencias?.length ? `<ul class="list pend">${a.pendencias.map(p => `<li><span class="ic">${icon("i-alert")}</span><span>${esc(p)}</span></li>`).join("")}</ul>` : dash);
+  if (a.propostas?.length) {
+    const title = {"English":"Proposals","中文":"提案"}[a.meta?.idioma] || "Propostas";
+    h += sec(title, a.propostas.length, '<ul>' +
+      a.propostas.map(proposal => '<li>' + esc(proposal) + '</li>').join('') + '</ul>');
+  }
+  const references = Array.isArray(a.structured_items) ? a.structured_items : [];
+  if (references.length) {
+    h += '<details class="sec"><summary>Evidências da ata</summary>' + references.map(item =>
+      '<p><strong>' + esc(item.text) + '</strong> · ' +
+      item.evidence.map(ref => esc(ref.segment_id) + ' (' +
+        esc((a.evidence_source_segments?.[ref.segment_id] || [ref.segment_id]).join(', ')) +
+        ')').join(' · ') + '</p>').join('') + '</details>';
+  }
   el.innerHTML = h;
   el.scrollTop = 0;
 }
 
 /* ------------------------------------------------------------------ ações da ata */
-const FILE_LABEL = {"ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
+const FILE_LABEL = {"transcript.json":"Transcrição estruturada (JSON)","ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
 let current = {id:null, hasAta:false};
 function setActions(id, files, hasAta) {
   current = {id, hasAta};

@@ -1,36 +1,40 @@
 """Meeting Assistant — interface web local.
 
-Reaproveita o núcleo do app.py (Whisper, VAD, microfone, ata via Ollama) e serve
+Reaproveita o núcleo do app.py (Whisper, VAD, microfone, ata via llama.cpp Vulkan) e serve
 uma página em http://127.0.0.1:8765. Só aceita conexões locais.
 
     python web.py            (ou run_web.bat)
 """
 import asyncio
 import datetime
-import gc
+import hashlib
 import json
 import os
 import queue
 import re
 import threading
+import tempfile
+from pathlib import Path
 import traceback
 import webbrowser
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 import app as core
-from app import SR, LABELS, hms, log, safe_name, stamp
+import mover_mvp as mover
+from mover_minutes import generate_minutes
+from app import LABELS, hms, log, safe_name, stamp
 
 WEB_DIR = os.path.join(core.APP_DIR, "web")
 LINE_RE = re.compile(r"^\[(\d+):(\d+):(\d+)\]")
 ID_RE = re.compile(r"^[\w\-. ]+$")
-FILE_KINDS = {"transcricao.txt", "ata.md", "ata.json", "gravacao.wav"}
+FILE_KINDS = {"transcricao.txt", "ata.md", "ata.json", "gravacao.wav", "transcript.json"}
 
 
-class Cancelled(Exception):
-    pass
+Cancelled = mover.Cancelled
 
 
 # --------------------------------------------------------------------------- Event bus (threads -> SSE)
@@ -59,6 +63,9 @@ class Bus:
             st.update(ev.get("extra", {}))
         elif t == "line":
             st["lines"].append(ev["line"])
+        elif t == "transcript":
+            st["lines"] = ev["lines"]
+            st["transcript_partial"] = ev["partial"]
         elif t == "ata":
             st["ata"], st["md"], st["id"] = ev["ata"], ev["md"], ev["id"]
 
@@ -107,6 +114,7 @@ class Runner:
         self.busy = False
         self.rec = None
         self.cancel = threading.Event()
+        self.worker_thread = None
 
     # ---- infra
     def start(self, kind, fonte, fn, *args):
@@ -134,7 +142,15 @@ class Runner:
                 with self.lock:
                     self.busy = False
 
-        threading.Thread(target=wrapper, daemon=True).start()
+        self.worker_thread = threading.Thread(target=wrapper, name="mover-meeting-job")
+        self.worker_thread.start()
+
+    def shutdown(self):
+        self.cancel.set()
+        if self.rec:
+            self.rec.stop()
+        if self.worker_thread:
+            self.worker_thread.join()
 
     def path_for(self, mid, kind):
         if not ID_RE.match(mid or "") or kind not in FILE_KINDS:
@@ -144,81 +160,93 @@ class Runner:
             raise HTTPException(400, "Identificador inválido.")
         return p
 
-    def _emit(self, seg, f):
-        line = seg.line()
-        f.write(line + "\n")
-        f.flush()
-        self.bus.publish({"type": "line", "line": line})
-        return line
+    def _work(self, mid):
+        return Path(tempfile.mkdtemp(prefix=f"{mid}-", dir=self.out_dir))
 
-    # ---- arquivo de áudio
+    def _stage(self, phase, text):
+        self.bus.phase(phase)
+        self.bus.status(text)
+
+    def _publish(self, mid, rows, source):
+        lines = []
+        for row in rows:
+            start = row.get("start_seconds")
+            timecode = hms(start) if start is not None else "--:--:--"
+            language = row.get("language_code") or "?"
+            speaker = row.get("speaker_id") or "?"
+            lines.append(f"[{timecode}] [{language}] [{speaker}] " + " ".join(row["text"].split()))
+        export = ("\n".join(lines) + "\n").encode("utf-8")
+        transcript = Path(self.path_for(mid, "transcricao.txt"))
+        staged_text = transcript.with_suffix(".partial")
+        staged_text.write_bytes(export)
+        staged_text.replace(transcript)
+        sidecar = Path(self.path_for(mid, "transcript.json"))
+        temporary = sidecar.with_suffix(".partial")
+        temporary.write_text(json.dumps({
+            "segments": rows, "original_text": source["transcript_original"],
+            "normalized_text": source["transcript_normalized"], "audio": source["audio"],
+            "normalization": source["normalization"], "language_spans": source["language_spans"],
+            "text_assembly_complete": source["text_assembly_complete"],
+            "text_export_sha256": hashlib.sha256(export).hexdigest(),
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(sidecar)
+        self.bus.publish({"type": "transcript", "lines": lines,
+                          "partial": not source["text_assembly_complete"]})
+
+    def process_audio(self, path, mid, display, lang, work):
+        rows, duration = mover.run_audio(
+            Path(path), work, mid, self.cancel, self._stage,
+            lambda rows, source: self._publish(mid, rows, source),
+        )
+        self.finish(mid, rows, lang, display, duration, work)
+
     def job_file(self, path, display, lang):
-        from faster_whisper import decode_audio
-
         mid = f"{safe_name(os.path.splitext(display)[0])}_{stamp()}"
-        lines, dur = [], 0.0
+        self.bus.phase("decoding", id=mid)
         try:
-            self.bus.phase("decoding", id=mid)
-            self.bus.status("Decodificando áudio…")
-            audio = decode_audio(path, sampling_rate=SR)
-            dur = len(audio) / SR
-            chunks = core.split_speech(audio, self.cfg["file_max_chunk_s"])
-            tr = core.Transcriber(self.cfg, self.bus.status)
-            self.bus.phase("transcribing", device=tr.device)
-            try:
-                with open(self.path_for(mid, "transcricao.txt"), "w", encoding="utf-8") as f:
-                    for i, (s, e) in enumerate(chunks, 1):
-                        if self.cancel.is_set():
-                            raise Cancelled()
-                        self.bus.status(f"Transcrevendo ({tr.device}) trecho {i}/{len(chunks)} · "
-                                        f"{hms(e / SR)} de {hms(dur)}", progress=(i - 1) / len(chunks))
-                        for seg in tr.transcribe_chunk(audio[s:e], s / SR):
-                            lines.append(self._emit(seg, f))
-            finally:
-                tr.close()
-                del tr
-                gc.collect()
+            with mover.gpu_slot(mover.source_root()):
+                self.process_audio(path, mid, display, lang, self._work(mid))
         finally:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
-        self.finish(mid, lines, lang, display, dur)
+            Path(path).unlink(missing_ok=True)
 
-    # ---- microfone
     def job_mic(self, device, lang):
-        mid = f"reuniao_{stamp()}"
-        self.bus.phase("loading", id=mid)
-        tr = core.Transcriber(self.cfg, self.bus.status)
-        chunk_q = queue.Queue()
-        lines, dur = [], 0.0
         try:
-            self.rec = core.MicRecorder(device, chunk_q.put, self.cfg, self.path_for(mid, "gravacao.wav"))
-            self.rec.start()
-            self.bus.phase("recording", device=tr.device,
-                           rec_started=datetime.datetime.now().isoformat(timespec="seconds"))
-            self.bus.status(f"Whisper em {tr.device} · fale normalmente, a transcrição aparece em segundos")
-            with open(self.path_for(mid, "transcricao.txt"), "w", encoding="utf-8") as f:
-                while True:
-                    item = chunk_q.get()
-                    if item is None:
-                        break
-                    audio, off = item
-                    backlog = chunk_q.qsize()
-                    if self.rec and self.rec.stop_ev.is_set():
-                        self.bus.status(f"Finalizando transcrição… ({backlog} trechos na fila)")
-                    elif backlog > 2:
-                        self.bus.status(f"Fila de transcrição: {backlog} trechos")
-                    for seg in tr.transcribe_chunk(audio, off):
-                        lines.append(self._emit(seg, f))
-            dur = self.rec.emitted / SR
-        finally:
-            if self.rec:
-                self.rec.stop()
-            tr.close()
-            del tr
-            gc.collect()
-        self.finish(mid, lines, lang, "microfone", dur)
+            import sounddevice  # noqa: F401
+        except ImportError as exc:
+            raise RuntimeError("Microfone indisponível: sounddevice não está instalado neste ambiente.") from exc
+        mid = f"reuniao_{stamp()}"
+        work = self._work(mid)
+        recording = self.path_for(mid, "gravacao.wav")
+        chunk_queue = queue.Queue()
+        self.bus.phase("loading", id=mid)
+        with mover.gpu_slot(mover.source_root()):
+            with mover.provisional_transcriber(work, self.cancel, self.cfg) as decode:
+                self.rec = core.MicRecorder(device, chunk_queue.put, self.cfg, recording)
+                try:
+                    self.rec.start()
+                    self.bus.phase("recording", device="cuda",
+                                   rec_started=datetime.datetime.now().isoformat(timespec="seconds"))
+                    self.bus.status("Transcrição provisória. Ao parar, M02/W04 revisará o áudio gravado.")
+                    with open(self.path_for(mid, "transcricao.txt"), "w", encoding="utf-8") as stream:
+                        while True:
+                            if self.cancel.is_set():
+                                raise Cancelled()
+                            try:
+                                item = chunk_queue.get(timeout=0.2)
+                            except queue.Empty:
+                                continue
+                            if item is None:
+                                break
+                            for line in decode(*item):
+                                stream.write(line + "\n")
+                                stream.flush()
+                                self.bus.publish({"type": "line", "line": line})
+                finally:
+                    self.rec.stop()
+                    if self.rec.thread:
+                        self.rec.thread.join(timeout=10)
+                    self.rec = None
+            self.process_audio(recording, mid, "microfone", lang, work)
 
     def stop_mic(self):
         if not self.rec:
@@ -229,27 +257,35 @@ class Runner:
 
     # ---- transcrição existente (.txt enviado ou do histórico)
     def job_txt(self, mid, lang, fonte):
-        with open(self.path_for(mid, "transcricao.txt"), encoding="utf-8") as f:
-            lines = [ln.rstrip("\n") for ln in f if ln.strip()]
+        transcript = Path(self.path_for(mid, "transcricao.txt")).read_bytes()
+        lines = [line for line in transcript.decode("utf-8-sig").splitlines() if line.strip()]
         self.bus.phase("loaded", id=mid)
         for ln in lines:
             self.bus.publish({"type": "line", "line": ln})
         m = LINE_RE.match(lines[-1]) if lines else None
         dur = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else 0
-        self.finish(mid, lines, lang, fonte, dur)
+        sidecar = Path(self.path_for(mid, "transcript.json"))
+        saved = json.loads(sidecar.read_bytes()) if sidecar.is_file() else None
+        if saved and saved.get("text_export_sha256") in (None, hashlib.sha256(transcript).hexdigest()):
+            rows = saved["segments"]
+            self.bus.phase("loaded", transcript_partial=not saved.get("text_assembly_complete", True))
+        else:
+            rows = mover.import_rows(lines)
+        with mover.gpu_slot(mover.source_root()):
+            self.finish(mid, rows, lang, fonte, dur, self._work(mid))
 
     # ---- ata
-    def finish(self, mid, lines, lang, fonte, dur):
-        if not lines:
+    def finish(self, mid, rows, lang, fonte, dur, work):
+        if not rows:
             self.bus.status("Nenhuma fala reconhecida.")
             self.bus.phase("empty")
             return
-        ok, msg = core.ollama_check(self.cfg)
+        ok, msg = mover.runtime_status()
         if not ok:
             raise core.LLMError(f"Transcrição salva, mas a ata não foi gerada: {msg}")
         self.bus.phase("ata")
         self.bus.status("O modelo local está lendo a transcrição…", progress=None)
-        ata = core.generate_ata(lines, self.cfg, lang, self.bus.status)
+        ata = generate_minutes(rows, lang, work, self.cancel, self.bus.status)
         meta = {"data": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
                 "fonte": fonte, "duracao": hms(dur), "idioma": lang}
         md = core.render_md(ata, lang, meta)
@@ -300,7 +336,10 @@ class Runner:
             with open(mp, encoding="utf-8") as f:
                 md = f.read()
         files = [k for k in sorted(FILE_KINDS) if os.path.exists(self.path_for(mid, k))]
-        return {"id": mid, "lines": lines, "ata": ata, "md": md, "files": files}
+        sidecar = Path(self.path_for(mid, "transcript.json"))
+        partial = sidecar.is_file() and not json.loads(sidecar.read_bytes()).get("text_assembly_complete", True)
+        return {"id": mid, "lines": lines, "ata": ata, "md": md, "files": files,
+                "transcript_partial": partial}
 
 
 # --------------------------------------------------------------------------- API
@@ -308,7 +347,15 @@ cfg = core.load_config()
 PORT = int(cfg.get("web_port", 8765))
 bus = Bus()
 runner = Runner(cfg, bus)
-api = FastAPI(title="Meeting Assistant", docs_url=None, redoc_url=None)
+@asynccontextmanager
+async def lifespan(_api):
+    try:
+        yield
+    finally:
+        await asyncio.to_thread(runner.shutdown)
+
+
+api = FastAPI(title="Meeting Assistant", docs_url=None, redoc_url=None, lifespan=lifespan)
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
 
@@ -335,16 +382,16 @@ def index():
 
 @api.get("/api/info")
 def info():
-    ok, msg = core.ollama_check(cfg)
+    ok, msg = mover.runtime_status()
     try:
         devs, default = core.list_input_devices()
         mics = [{"id": i, "name": n} for i, n in devs]
     except Exception as e:
         log.warning("microfones: %s", e)
         mics, default = [], None
-    return {"ollama": {"ok": ok, "msg": msg}, "mics": mics, "default_mic": default,
+    return {"llama_cpp": {"ok": ok, "msg": msg}, "mics": mics, "default_mic": default,
             "languages": list(LABELS), "ata_language": cfg["ata_language"],
-            "llm_model": cfg["llm_model"], "whisper_model": cfg["whisper_model"],
+            "llm_model": "Qwen3-4B Q4_K_M", "whisper_model": "M02 Large-v3-Turbo",
             "out_dir": runner.out_dir, "busy": runner.busy}
 
 

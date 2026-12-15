@@ -1,11 +1,9 @@
 @echo off
-REM Interface web local: http://127.0.0.1:8765
 setlocal
 cd /d "%~dp0"
-if not exist .venv (
-  py -3.12 -m venv .venv 2>nul || py -3.11 -m venv .venv 2>nul || (echo [ERRO] Instale o Python 3.12 64-bit. & pause & exit /b 1)
+if not defined MOVER_ROOT set "MOVER_ROOT=%~dp0..\MeetingAssistant"
+if not exist "%MOVER_ROOT%\.venv-diarization\Scripts\python.exe" (
+  echo MOVER Python environment not found. Set MOVER_ROOT to the existing checkout.
+  exit /b 1
 )
-call .venv\Scripts\activate.bat
-python -c "import fastapi, uvicorn, faster_whisper" 2>nul || pip install -r requirements.txt
-python web.py
-pause
+"%MOVER_ROOT%\.venv-diarization\Scripts\python.exe" -B web.py
