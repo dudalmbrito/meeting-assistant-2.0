@@ -5,7 +5,10 @@ A interface FastAPI de Leonardo continua em `web.py`. Neste ramo experimental, o
 ## Executar no Windows
 
 ```powershell
+Set-Location 'D:\MeetingAssistant-2.0'
+
 $env:MOVER_ROOT = 'D:\MeetingAssistant'
+
 & "$env:MOVER_ROOT\.venv-diarization\Scripts\python.exe" -B .\web.py
 ```
 
