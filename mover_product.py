@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -86,9 +87,27 @@ def atomic_bytes(path, body):
             stream.write(body)
             stream.flush()
             os.fsync(stream.fileno())
-        pending.replace(path)
+        replace_with_retry(pending, path)
     finally:
         pending.unlink(missing_ok=True)
+
+
+def replace_with_retry(source, target, attempts=20, delay=0.05):
+    """Replace ``target``, retrying Windows sharing violations.
+
+    On Windows a rename onto a file that another thread is reading at that
+    moment (for example the UI polling the translation state) fails with
+    PermissionError. The reader finishes within milliseconds, so retry for
+    about one second before giving up.
+    """
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
 
 
 def write_json(path, value):

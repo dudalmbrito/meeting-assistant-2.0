@@ -250,3 +250,25 @@ class PrepareTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AtomicWriteTests(unittest.TestCase):
+    def test_state_write_survives_a_brief_windows_sharing_violation(self):
+        from mover_product import write_json as write
+
+        original = Path.replace
+        failures = []
+
+        def flaky(self, target):
+            if len(failures) < 2:
+                failures.append(1)
+                raise PermissionError(13, "file in use")
+            return original(self, target)
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "state.json"
+            with patch.object(Path, "replace", flaky):
+                write(target, {"schema_version": 1, "ok": True})
+            self.assertEqual(read_json(target)["ok"], True)
+            self.assertEqual(len(failures), 2)
+            self.assertEqual([p.name for p in Path(folder).iterdir()], ["state.json"])
