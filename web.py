@@ -946,7 +946,10 @@ class Runner:
         edits = files.edits()
         saved = read_json(files.file("transcript.json"), {})
         rows = saved.get("segments", [])
-        labels = participant_labels(rows, edits["names"])
+        # A pasted .txt keeps its speakers in imported-rows.json. Its lines
+        # still come from transcricao.txt, so only the speaker list uses them.
+        speaker_rows = rows or files.rows()
+        labels = participant_labels(speaker_rows, edits["names"])
         turns = (
             turn_groups(
                 saved.get("display_turns", rows), merge="display_turns" not in saved
@@ -978,7 +981,7 @@ class Runner:
             "original_summary": (files.original(revision) or {}).get("resumo", ""),
             "original_title": (files.original(revision) or {}).get("titulo", ""),
             "speakers": sorted(
-                {row.get("speaker_id") for row in rows if row.get("speaker_id")}
+                {row.get("speaker_id") for row in speaker_rows if row.get("speaker_id")}
             ),
             "manual_actions": edits["actions"].get(revision, {}),
             "manual_added": edits.get("added", {}).get(revision, []),

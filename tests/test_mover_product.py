@@ -898,6 +898,23 @@ class WebTests(unittest.TestCase):
             self.assertIn(heading, web.render_minutes(projected))
         self.assertTrue(files.original(revision)["resumo"].startswith("S01"))
 
+    def test_imported_speakers_are_listed_in_the_meeting_view(self):
+        web = self.web
+        mid = meeting_id("imported")
+        files = web.runner.files(mid)
+        files.file("transcricao.txt").write_text(
+            "[00:00:00] Ana: Bom dia\n[00:00:05] Bruno: Obrigado\n", encoding="utf-8"
+        )
+        rows = [
+            {"segment_id": "import-000001", "speaker_id": "Ana", "text": "Bom dia"},
+            {"segment_id": "import-000002", "speaker_id": "Bruno", "text": "Obrigado"},
+        ]
+        write_json(files.file("imported-rows.json"), {"schema_version": 1, "segments": rows})
+        view = web.runner.meeting(mid)
+        self.assertEqual(view["speakers"], ["Ana", "Bruno"])
+        self.assertEqual(view["speaker_labels"], {"Ana": "Ana", "Bruno": "Bruno"})
+        self.assertEqual(len(view["lines"]), 2)
+
     def test_download_projects_edits_and_preserves_original_evidence(self):
         web = self.web
         mid = meeting_id("fixture")
