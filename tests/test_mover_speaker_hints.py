@@ -219,5 +219,117 @@ class SpeakerHintsTest(unittest.TestCase):
         self.assertEqual(speaker_suggestions(rows), {"suggestions": {}, "conflicts": []})
 
 
+    # Lowercase transcripts (AMI IS1009a, ES2005a): names only after strong cues.
+    LOWER_FILLER = turn(
+        90, "s9", "okay so we have to design a new remote control and it should be cheap and nice to use " * 2, 900
+    )
+
+    def test_lowercase_transcript_accepts_name_after_strong_cue(self):
+        turns = [
+            turn(1, "s1", "as you already know i'm betsy i'm the project manager for today", 1),
+            turn(2, "s2", "my name is france and i'm a user interface my role is", 5),
+            turn(3, "s3", "hello my name's eileen, nice to meet you", 9),
+            self.LOWER_FILLER,
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s1"), [("Betsy", "Gerente de projeto", "autoapresentacao", "media")])
+        self.assertEqual(only(result, "s2"), [("France", "Designer de interface", "autoapresentacao", "media")])
+        self.assertEqual(only(result, "s3"), [("Eileen", None, "autoapresentacao", "media")])
+        self.assertIn("i'm betsy", result["suggestions"]["s1"][0]["quote"])
+
+    def test_lowercase_name_needs_a_boundary_after_it(self):
+        turns = [turn(1, "s1", "i'm john v and so on", 1), self.LOWER_FILLER]
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_lowercase_common_words_are_not_names(self):
+        for text in (
+            "i'm going to share my screen",
+            "i'm not sure about that",
+            "i'm just checking",
+            "my name is not important",
+            "i'm sorry, i'm late",
+            "i'm fine. i'm here and i'm glad",
+            "i'm gonna start, i'm afraid",
+            "i am supposed to talk",
+            "i'm really happy and i'm also ready",
+            "eu sou o responsável, me chamo e",
+        ):
+            with self.subTest(text=text):
+                turns = [turn(1, "s1", text, 1), self.LOWER_FILLER]
+                self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_capitalized_transcript_keeps_requiring_a_capital(self):
+        turns = [
+            turn(1, "s1", "Hello everyone, I'm laura, and we will look at the Remote Control today.", 1),
+            turn(2, "s2", "Thanks Laura. The Budget is Twelve Euros, said Marketing in Paris.", 5),
+        ]
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    # ASR stops inside a role phrase (AMI IS1000a).
+    def test_asr_stops_inside_the_role_are_ignored(self):
+        text = "I wanted to. To be sure. I'm the. The industrial. Designer."
+        result = speaker_suggestions([turn(1, "s1", text, 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Designer industrial", "autoapresentacao", "alta")])
+        self.assertIn(result["suggestions"]["s1"][0]["quote"], text)
+        self.assertIn("I'm the. The industrial. Designer.", result["suggestions"]["s1"][0]["quote"])
+
+    def test_asr_stop_after_i_am_does_not_join_a_new_sentence(self):
+        result = speaker_suggestions([turn(1, "s1", "Yes I am. Marketing will pay for it.", 1)])
+        self.assertEqual(result["suggestions"], {})
+
+    # New forms.
+    def test_my_name_is_short_form(self):
+        result = speaker_suggestions([turn(1, "s1", "Hello. My name's Frank, I'm the marketing expert.", 1)])
+        self.assertEqual(only(result, "s1"), [("Frank", "Marketing", "autoapresentacao", "alta")])
+
+    def test_my_role_is(self):
+        result = speaker_suggestions([turn(1, "s1", "Yeah, my role is industrial designer.", 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Designer industrial", "autoapresentacao", "alta")])
+        result = speaker_suggestions([turn(1, "s1", "And my role is the project manager.", 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Gerente de projeto", "autoapresentacao", "alta")])
+
+    def test_being_and_as_when_the_speaker_talks_of_themself(self):
+        for text, role in (
+            ("Yeah, uh, being as a marketing expert expert I will like to say this.", "Marketing"),
+            ("Being the designer, I think we need buttons.", "Designer"),
+            ("As a project manager I want this done by Friday.", "Gerente de projeto"),
+            ("I'll speak as the industrial designer here.", "Designer industrial"),
+        ):
+            with self.subTest(text=text):
+                result = speaker_suggestions([turn(1, "s1", text, 1)])
+                self.assertEqual(only(result, "s1"), [(None, role, "autoapresentacao", "alta")])
+
+    def test_as_a_role_about_someone_else_names_nobody(self):
+        for text in (
+            "As a designer, you should look at this.",
+            "She works as the project manager. You know that.",
+            "Being a designer is hard work.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 1)])["suggestions"], {})
+
+    def test_user_interface_without_designer_and_marketing_alone(self):
+        result = speaker_suggestions([turn(1, "s1", "And I'm a user interface.", 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Designer de interface", "autoapresentacao", "alta")])
+        result = speaker_suggestions([turn(1, "s1", "I'm marketing. So.", 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Marketing", "autoapresentacao", "alta")])
+
+    # "this is X" is about things, not people.
+    def test_this_is_names_nothing(self):
+        for text in (
+            "So this isn't Sony. This is Crown, the one we're wearing.",
+            "This is Laura's idea.",
+            "Aqui é o Brasil, pessoal.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 1)])["suggestions"], {})
+
+    def test_this_is_x_speaking(self):
+        result = speaker_suggestions([turn(1, "s1", "Hi, this is Laura speaking.", 1)])
+        self.assertEqual(only(result, "s1"), [("Laura", None, "autoapresentacao", "alta")])
+        result = speaker_suggestions([turn(1, "s1", "Bom dia, aqui é a Renata falando.", 1)])
+        self.assertEqual(only(result, "s1"), [("Renata", None, "autoapresentacao", "alta")])
+
+
 if __name__ == "__main__":
     unittest.main()

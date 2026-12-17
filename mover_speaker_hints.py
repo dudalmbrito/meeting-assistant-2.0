@@ -6,6 +6,12 @@ previous speaker explicitly hands over the floor ("passo a palavra à Renata")
 right before this speaker talks. Being addressed by a role ("como designer,
 você vai...") never names the speaker, because that is attribution by
 proximity. A suggestion is never applied on its own: the user confirms it.
+
+Some transcripts come out all lowercase. Only in such a meeting a lowercase
+word after a strong cue ("my name is", "i'm") can be a name, outside a long
+list of common words, and it is suggested with medium confidence. Stops the
+ASR puts inside a role ("I'm the. The industrial. Designer.") are ignored
+when matching, and the quote stays literal.
 """
 
 import re
@@ -38,6 +44,7 @@ CAPITALIZED = re.compile(r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+")
 # Closed list of roles, longest first, with the Portuguese display label.
 ROLES = (
     ("user interface designer", "Designer de interface"),
+    ("user interface", "Designer de interface"),
     ("industrial designer", "Designer industrial"),
     ("interface designer", "Designer de interface"),
     ("project manager", "Gerente de projeto"),
@@ -67,26 +74,36 @@ ARTICLE = r"(?:(?:the|your|our|a|an|o|a)\s+)?"
 I_AM = r"(?:i'm|i’m|i am)"
 
 NAME_INTRO = re.compile(
-    r"(?<![\w'’])(?:" + I_AM + r"|my name is|this is|eu sou (?:o|a)|meu nome é"
-    r"|aqui é (?:o|a)|me chamo)\s+",
+    r"(?<![\w'’])(?:" + I_AM + r"|my name is|my name's|my name’s|eu sou (?:o|a)"
+    r"|meu nome é|me chamo)\s+",
     re.IGNORECASE,
 )
+# "This is Crown, the one we're wearing" is about a microphone: "this is X"
+# and "aqui é X" only name the speaker with "speaking"/"falando" after X.
+SPEAKING = re.compile(r"(?<![\w'’])(?:this is|aqui é(?: (?:o|a))?)\s+", re.IGNORECASE)
+SPEAKING_AFTER = re.compile(r"\s*,?\s+(?:speaking|falando)(?![\w-])", re.IGNORECASE)
 ROLE_INTRO = re.compile(
     r"(?<![\w'’])(?:"
     + I_AM
     + r"\s+(?:supposed to be\s+|going to be\s+)?"
     + ARTICLE
     + r"|i'll be\s+(?:the\s+)?|i’ll be\s+(?:the\s+)?|i will be\s+(?:the\s+)?"
+    r"|my role is\s+(?:(?:the|a|an)\s+)?"
     r"|eu sou (?:o|a)\s+|sou (?:o|a)\s+)"
     + ROLE,
     re.IGNORECASE,
 )
-ROLE_AS = re.compile(
-    r"(?<![\w'’])(?:as\s+(?:the\s+)?" + ROLE + r",\s*i\b|como\s+"
-    + ROLE.replace("role>", "role2>")
-    + r",\s*eu\b)",
+ROLE_AS = re.compile(r"(?<![\w'’])como\s+" + ROLE + r",\s*eu\b", re.IGNORECASE)
+# "as a marketing expert", "being as the designer": only when the speaker
+# talks about themself in the same sentence (I, I'm, I'll, me, my).
+ROLE_SELF = re.compile(
+    r"(?<![\w'’])(?:being\s+(?:as\s+)?|as\s+)(?:(?:the|a|an)\s+)?" + ROLE,
     re.IGNORECASE,
 )
+SELF = re.compile(r"(?<![\w'’])(?:i|i'm|i’m|i'll|i’ll|me|my)(?![\w'’])", re.IGNORECASE)
+SELF_WINDOW = 80
+# Words a stop of the ASR may cut from the rest of a role phrase.
+JOINERS = {"the", "a", "an", "our", "your", "o", "user", "interface", "industrial", "project", "gerente"}
 # A role right after the name: "Laura, and I'm the project manager", "Renata, relatora".
 ROLE_AFTER_NAME = re.compile(
     r"\s*,?\s*(?:(?:and|e)\s+)?(?:(?:" + I_AM + r"|eu sou|sou)\s+)?"
@@ -115,6 +132,152 @@ NAME_BEFORE = re.compile(
     r"(?<![\w'’])((?:[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+\s+(?:(?:da|das|de|do|dos|e)\s+)?){0,2}"
     r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+)$"
 )
+
+
+# Lowercase transcripts: common English and Portuguese words that follow
+# "i'm" or "my name is" and are never names.
+COMMON_WORDS = frozenset(
+    """
+    a about above absolutely across actually adding afraid after again against
+    ago ahead all almost alone along already alright also always am amazed
+    an and angry another answering any anyway anything are around as asking at
+    available aware away awful back bad based basically be because been before
+    behind being believe best better between big bit blind both bored bound
+    brief busy but by calling can capable careful certain checking clear close
+    coming completely concerned confident confused considering constantly
+    continuing convinced could curious currently dead dealing definitely did
+    different do doing done double down drawing due during each eager easy
+    either else employed english enjoying enough entirely equally especially
+    even ever every everything exactly excited exhausted expecting explaining
+    extremely fair fairly familiar far fast feeling few fine finished finishing
+    first focused following fond for fortunate free from frustrated full fully
+    funny generally getting giving glad going gonna good got gotta grateful great
+    guessing had half happy hard has have having he hearing her here hers him
+    his hoping how however hungry i ill impressed in including indeed interested
+    into is it its itself joking just keen keeping kidding kind kinda late later
+    leaving less like likely listening literally little living looking lost
+    lucky made mainly making many may maybe me meant mentioning merely might
+    mine more most mostly moving much must my myself near nearly necessarily
+    need needed neither nervous never new next nice no nobody none nor normally
+    not nothing now obviously of off often oh ok okay old on once one only open
+    or other our ours ourselves out over overly own part partly perfectly
+    perhaps personally planning playing pleased possibly pretty probably proud
+    pulling putting quite rather ready real really reasonably relieved
+    reminded right running sad same saying scared second seeing seriously
+    several shall she short should showing sick simply since sitting slightly
+    so some somebody someone something sometimes somewhat soon sorry speaking
+    standing starting still stuck such suggesting supposed sure surprised
+    taking talking telling than thankful that the their them themselves then
+    there these they thinking this those though through thrilled tired to too
+    totally trying two uh um under unsure until up upset us used using usually
+    very waiting walking wanting was we well were what whatever when where
+    whether which while who whole why will willing with within without
+    wondering working worried would wrong yeah yes yet you your yours yourself
+    able across aim allowed already alright anxious ashamed assuming asked
+    becoming beginning bringing building buying call came certainly choosing
+    coming considering cool correct counting creating cutting deciding doing
+    driving eating ending entering expecting facing falling feeding fixing
+    getting gonna guess handling heading helping holding hope imagining
+    informed joining just kinda knowing leading learning letting losing loving
+    meeting missing needing noticing ok offering opening ordering paying
+    picking preparing presenting pretty pushing reading reaching recording
+    referring remembering responsible saying sending setting sharing
+    showing sitting staying supposed switching testing thanks thank there
+    trying turning typing understanding wanna wearing whatever writing
+    eu você voce ele ela nós nos vocês eles elas o a os as um uma uns umas de
+    da do das dos em no na nos nas por para pra pro com sem sobre entre até
+    que quem qual quando onde como porque porquê se não nao sim já ja ainda
+    também tambem só so muito muita pouco mais menos bem mal aqui ali lá la
+    agora hoje ontem amanhã sempre nunca talvez então entao mas ou e é sou
+    estou está esta estava era foi fui ser estar ter tenho tem vou vai indo
+    fazendo falando dizendo pensando querendo achando tentando trabalhando
+    chegando saindo voltando ficando olhando vendo esperando procurando
+    certo certa claro feliz contente cansado cansada pronto pronta aberto
+    novo nova velho velha bom boa grande pequeno pequena meio meia isso isto
+    aquilo esse essa este aquele aquela meu minha seu sua nosso nossa tudo
+    nada algo alguém ninguém todo toda todos todas cada outro outra mesmo
+    mesma assim tipo né ne obrigado obrigada desculpa desculpe ok okay oi olá
+    ola tchau gente pessoal senhor senhora responsável responsavel
+    encarregado encarregada contra desde durante perto longe dentro fora
+    """.split()
+)
+LOWER_NAME_CUE = re.compile(
+    r"(?<![\w'’])(?i:my name is|my name's|my name’s|" + I_AM[3:-1]
+    + r"|meu nome é|me chamo)\s+(?P<name>[a-zß-öø-ÿ][a-zß-öø-ÿ'’-]*[a-zß-öø-ÿ])"
+    r"(?=\s*[,.;!?…]|\s+(?i:and|e)(?![\w'’])|\s+(?i:" + I_AM[3:-1] + r")(?![\w'’])|\s*$)"
+)
+LOWERCASE_SHARE = 0.01
+LOWERCASE_MIN_WORDS = 20
+WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?")
+
+
+def lowercase_transcript(turns):
+    """True when under LOWERCASE_SHARE of all words start with a capital letter,
+    over at least LOWERCASE_MIN_WORDS words. Sentence starts and the pronoun I
+    count too: mid-sentence capitals are rare in any English transcript, so
+    only a transcript without capitals even there is "all lowercase"."""
+    capitals = total = 0
+    for turn in turns:
+        text = turn.get("text")
+        if not isinstance(text, str):
+            continue
+        for match in WORD.finditer(text):
+            total += 1
+            capitals += match.group()[0].isupper()
+    return total >= LOWERCASE_MIN_WORDS and capitals / total < LOWERCASE_SHARE
+
+
+def normalized(text):
+    """(text without ASR stops inside a role phrase, map to positions in text).
+
+    "I'm the. The industrial. Designer." gives "I'm the industrial Designer.":
+    a stop or comma after a JOINERS word goes, and the word repeated right
+    after it ("the. The") counts once. map[i] is the position in text of
+    character i; the spaces between words map to the character before them."""
+    tokens = list(re.finditer(r"\S+", text))
+    out, where, previous = [], [], None
+    for index, token in enumerate(tokens):
+        word, start = token.group(), token.start()
+        bare = word.rstrip(".,")
+        core = bare.casefold()
+        if previous in JOINERS and core == previous:
+            continue
+        if core in JOINERS and len(word) - len(bare) == 1 and index + 1 < len(tokens):
+            word = bare
+        if out:
+            out.append(" ")
+            where.append(start - 1)
+        out.append(word)
+        where.extend(range(start, start + len(word)))
+        previous = core
+    return "".join(out), where
+
+
+def original_span(where, start, end):
+    return where[start], where[end - 1] + 1
+
+
+def speaks_of_self(text, start, end):
+    """True when I, I'm, I'll, me or my is in the sentence around [start, end)."""
+    left = max(text.rfind(c, 0, start) for c in ".!?…") + 1
+    left = max(left, start - SELF_WINDOW)
+    rights = [i for i in (text.find(c, end) for c in ".!?…") if i != -1]
+    right = min([len(text), end + SELF_WINDOW, *rights])
+    return bool(SELF.search(text[left:start]) or SELF.search(text[end:right]))
+
+
+def lowercase_name(word):
+    """A lowercase word after a strong cue, as a capitalized name, or None."""
+    folded = word.casefold()
+    if (
+        len(folded) < 2
+        or folded in COMMON_WORDS
+        or folded in BLOCKED
+        or folded in PARTICLES
+        or any(folded == role or folded in role.split() for role in ROLE_LABELS)
+    ):
+        return None
+    return word[0].upper() + word[1:]
 
 
 def proper_name(text, start, *, leading_blocked_ok=False):
@@ -251,7 +414,7 @@ def on_edge(block, start, end):
     return any(s < end and e > start for s, e in block["edges"])
 
 
-def suggestion(name, role, kind, block, start, end, extra_ids=()):
+def suggestion(name, role, kind, block, start, end, extra_ids=(), confidence=None):
     if not name and not role:
         return None
     quote = quote_around(block["text"], start, end)
@@ -261,7 +424,7 @@ def suggestion(name, role, kind, block, start, end, extra_ids=()):
         "name": name,
         "role": ROLE_LABELS[role.casefold()] if role else None,
         "kind": kind,
-        "confidence": "alta" if kind == "autoapresentacao" else "media",
+        "confidence": confidence or ("alta" if kind == "autoapresentacao" else "media"),
         "quote": quote,
         "segment_ids": list(dict.fromkeys([*block["segment_ids"], *extra_ids])),
         "start_seconds": block["start_seconds"],
@@ -285,39 +448,57 @@ def role_later(all_blocks, index):
     return None, None
 
 
-def introductions(all_blocks, index):
+def named(all_blocks, index, name, cue_start, end, confidence=None):
+    """A name found at block text [end - len(name), end), with a role after it."""
+    block = all_blocks[index]
+    text = block["text"]
+    role, role_end, extra = None, end, ()
+    after = ROLE_AFTER_NAME.match(text, end)
+    if after:
+        role, role_end = after["role"], after.end()
+        if on_edge(block, after.start("role"), after.end("role")):
+            role = None
+    elif DANGLING.match(text, end):
+        role, later = role_later(all_blocks, index)
+        extra = later["segment_ids"] if later else ()
+    if on_edge(block, end - len(name), end):
+        name = None
+    return suggestion(
+        name, role, "autoapresentacao", block, cue_start, role_end, extra, confidence
+    )
+
+
+def introductions(all_blocks, index, lowercase=False):
     block = all_blocks[index]
     text, found = block["text"], []
     for cue in NAME_INTRO.finditer(text):
         name, end = proper_name(text, cue.end())
-        if not name:
-            continue
-        role, role_end, extra = None, end, ()
-        after = ROLE_AFTER_NAME.match(text, end)
-        if after:
-            role, role_end = after["role"], after.end()
-            if on_edge(block, after.start("role"), after.end("role")):
-                role = None
-        elif DANGLING.match(text, end):
-            role, later = role_later(all_blocks, index)
-            extra = later["segment_ids"] if later else ()
-        if on_edge(block, end - len(name), end):
-            name = None
-        item = suggestion(
-            name, role, "autoapresentacao", block, cue.start(), role_end, extra
-        )
-        if item:
-            found.append(item)
-    for pattern in (ROLE_INTRO, ROLE_AS):
-        for cue in pattern.finditer(text):
-            group = "role" if cue.groupdict().get("role") else "role2"
-            role = cue[group]
-            if on_edge(block, cue.start(group), cue.end(group)):
+        if name:
+            found.append(named(all_blocks, index, name, cue.start(), end))
+    for cue in SPEAKING.finditer(text):
+        name, end = proper_name(text, cue.end())
+        if name and SPEAKING_AFTER.match(text, end):
+            found.append(named(all_blocks, index, name, cue.start(), end))
+    if lowercase:
+        for cue in LOWER_NAME_CUE.finditer(text):
+            name = lowercase_name(cue["name"])
+            if name:
+                found.append(
+                    named(all_blocks, index, name, cue.start(), cue.end("name"), "media")
+                )
+    plain, where = normalized(text)
+    for pattern in (ROLE_INTRO, ROLE_AS, ROLE_SELF):
+        for cue in pattern.finditer(plain):
+            start, end = original_span(where, cue.start(), cue.end())
+            if pattern is ROLE_SELF and not speaks_of_self(text, start, end):
                 continue
-            item = suggestion(None, role, "autoapresentacao", block, cue.start(), cue.end())
-            if item:
-                found.append(item)
-    return found
+            role_start, role_end = original_span(where, cue.start("role"), cue.end("role"))
+            if on_edge(block, role_start, role_end):
+                continue
+            found.append(
+                suggestion(None, cue["role"], "autoapresentacao", block, start, end)
+            )
+    return [item for item in found if item]
 
 
 def handovers(all_blocks, index):
@@ -382,11 +563,14 @@ def deduplicated(items):
 def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
+    lowercase = lowercase_transcript(turns or [])
     found = {}
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
             continue
-        found.setdefault(block["speaker_id"], []).extend(introductions(all_blocks, index))
+        found.setdefault(block["speaker_id"], []).extend(
+            introductions(all_blocks, index, lowercase)
+        )
         target, items = handovers(all_blocks, index)
         if target:
             found.setdefault(target, []).extend(items)
