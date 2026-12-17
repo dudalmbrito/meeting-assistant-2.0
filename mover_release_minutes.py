@@ -39,10 +39,9 @@ ROLE_ACTIONS = (
     "The owner of an action is the person or role who receives the task, never "
     "the speaker who hands it out. Never write a speaker ID such as Speaker_001 "
     "in an item's text or owner. "
-    "A matter left open, still uncertain or described with may or might is a "
-    "question, not a decision. Steps that only run the meeting itself, such as "
-    "checking the audio, confirming who is connected, opening the session or "
-    "giving someone the floor, are never actions."
+    "Opening, closing or chairing the meeting, such as giving the floor or "
+    "checking the audio, is a fact, never an action or a decision; an unresolved "
+    "matter or one framed with may or might is a question."
 )
 SEED = 42
 TEMPERATURE = 0.1
