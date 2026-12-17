@@ -1,11 +1,17 @@
 """Suggest names and roles for anonymous speakers from what they say.
 
 Deterministic, no model. A suggestion needs a literal cue in the transcript:
-the speaker introduces themself ("I'm Laura", "eu sou a relatora"), or the
-previous speaker explicitly hands over the floor ("passo a palavra à Renata")
-right before this speaker talks. Being addressed by a role ("como designer,
-você vai...") never names the speaker, because that is attribution by
-proximity. A suggestion is never applied on its own: the user confirms it.
+the speaker introduces themself ("I'm Laura", "eu sou a relatora"), the
+previous speaker explicitly hands over the floor at the end of their speech
+("passo a palavra à Renata") and this speaker starts within HANDOVER_SECONDS,
+or the next speaker opens with a thanks by name ("Muito obrigado, Antônio")
+right after this speaker stops. A handover and a thanks that agree give high
+confidence; one cue alone gives medium; a handover and a thanks with
+different names give nothing and a conflict. A title before the name
+("Dr.", "deputada") is not part of the suggested name. Being addressed by a
+role ("como designer, você vai...") or greeted ("Boa tarde, Renata") never
+names the speaker, because that is attribution by proximity. A suggestion is
+never applied on its own: the user confirms it.
 
 Some transcripts come out all lowercase. Only in such a meeting a lowercase
 word after a strong cue ("my name is", "i'm") can be a name, outside a long
@@ -15,11 +21,18 @@ when matching, and the quote stays literal.
 """
 
 import re
+import unicodedata
 
 from mover_product import edge_words_removed
 
 QUOTE_LIMIT = 200
-HANDOVER_SECONDS = 15
+HANDOVER_SECONDS = 30
+# A handover must close the caller's speech: at most this much text after the
+# name, unless what follows is only courtesy ("Seja bem-vinda.").
+HANDOVER_TAIL = 250
+# Text allowed between "passo a palavra" and "ao/à/para o ...".
+HANDOVER_GAP = 80
+NAME_CAPITALS = 4
 ROLE_LOOKAHEAD = 2
 
 # Capitalized words that start sentences or fill speech, never names.
@@ -35,7 +48,8 @@ BLOCKED = {
         "Mas", "E", "Por", "Obrigado", "Obrigada", "Sim", "Não", "Certo",
         "Pois", "Olá", "Oi", "Gente", "Pessoal", "Senhor", "Senhora",
         "Senhores", "Senhoras", "Isso", "Ele", "Ela", "Eu", "Você", "O", "Os",
-        "As", "Um", "Uma",
+        "As", "Um", "Uma", "Dr", "Dra", "Sr", "Sra", "Doutor", "Doutora",
+        "Deputado", "Deputada", "Professor", "Professora",
     )
 }
 PARTICLES = {"da", "das", "de", "do", "dos", "e", "van", "von", "del"}
@@ -117,20 +131,71 @@ DANGLING = re.compile(
 )
 ROLE_AT_START = re.compile(r"\s*" + ARTICLE + ROLE, re.IGNORECASE)
 
-# Name after the cue: "passo a palavra à Renata", "over to you, Ana".
-HANDOVER_BEFORE = re.compile(
-    r"(?<![\w'’])(?:passo a palavra (?:a|à|ao|para)\s+(?:(?:o|a)\s+)?"
-    r"|com a palavra,?\s+(?:o|a)\s+|over to you,?\s+)",
+# Titles before a name; never part of the suggested name.
+TITLE = (
+    r"(?:(?i:dra?|sra?|profa?)\.?|(?i:doutora?|senhora?|deputad[oa]|professora?"
+    r"|vereadora?|senadora?|ministr[oa]|presidente))"
+)
+TITLES = re.compile(r"(?:" + TITLE + r"\s+)*")
+PASS_CUE = re.compile(
+    r"(?<![\w'’])(?:passo|concedo|vou passar|vou conceder|passarei|concederei)\s+a\s+palavra(?![\w'’])",
     re.IGNORECASE,
 )
-# Name before the cue: "Renata, pode falar", "Ana, go ahead".
+# What leads to the name after PASS_CUE and up to HANDOVER_GAP characters
+# without a sentence end: "ao", "à", "para o", "com a"...
+PASS_TO = re.compile(
+    r"(?<![\w'’])(?:à|ao|a|para(?:\s+(?:o|a))?|com\s+(?:o|a))\s+", re.IGNORECASE
+)
+# Name right after the cue: "com a palavra, a Renata", "a palavra está com o Dr. X".
+HANDOVER_BEFORE = re.compile(
+    r"(?<![\w'’])(?:com a palavra(?:,\s*|\s+(?:o|a)\s+)(?:(?:o|a)\s+)?"
+    r"|a palavra (?:está|fica) com (?:o|a)\s+|over to you,?\s+)",
+    re.IGNORECASE,
+)
+CONVIDO = re.compile(r"(?<![\w'’])convido\s+(?:(?:o|a)\s+)?", re.IGNORECASE)
+CONVIDO_AFTER = re.compile(
+    r"[^.!?]{0,60}?(?<![\w'’])(?:a|para)\s+(?:falar|fazer uso da palavra|usar a palavra|se manifestar)(?![\w'’])",
+    re.IGNORECASE,
+)
+# Name before the cue: "Renata, pode falar", "Renata, a palavra está contigo".
 HANDOVER_AFTER = re.compile(
-    r"\s*,\s*(?:a palavra é sua|pode falar|por favor|go ahead|your turn)\b",
+    r"\s*,\s*(?:a palavra é sua|a palavra (?:está|fica) (?:contigo|com você|com (?:o senhor|a senhora))"
+    r"|pode falar|por favor|go ahead|your turn)\b",
     re.IGNORECASE,
 )
 NAME_BEFORE = re.compile(
-    r"(?<![\w'’])((?:[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+\s+(?:(?:da|das|de|do|dos|e)\s+)?){0,2}"
+    r"(?<![\w'’])((?:[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+\s+(?:(?:da|das|de|do|dos|e)\s+)?){0,3}"
     r"[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ'’-]+)$"
+)
+# A second person in the same call: "ao Dr. X e, na sequência, à Dra. Y".
+SECOND_NAME = re.compile(
+    r"[^.!?]{0,80}?(?<![\w'’])(?:e|depois|em seguida|na sequência)(?![\w'’])[^.!?]{0,40}?"
+    r"(?<![\w'’])(?:à|ao|a|o|para(?:\s+(?:o|a))?)\s+(?:" + TITLE + r"\s+)*(?=[A-ZÀ-ÖØ-Þ])",
+    re.IGNORECASE,
+)
+# Words that follow "à"/"ao" in a call and are never a person.
+NOT_PEOPLE = {
+    "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c)).casefold()
+    for word in (
+        "Comissão", "Câmara", "Mesa", "Casa", "Presidência", "Plenário",
+        "Senado", "Congresso", "Assembleia", "Conselho", "Ministério",
+    )
+}
+# "Renata e Silvia": two people.
+AND_NAME = re.compile(r"\s+e\s+(?:" + TITLE + r"\s+)*[A-ZÀ-ÖØ-Þ]")
+# Sentences that may follow a handover: "Seja bem-vinda.", "Por favor."
+COURTESY = re.compile(
+    r"(?i:seja bem[- ]vind[oa]s?|bem[- ]vind[oa]s?|por favor|fique à vontade"
+    r"|pode começar|pode falar|tem a palavra|a palavra é sua|a palavra está contigo"
+    r"|(?:muito )?obrigad[oa]|boa tarde|bom dia|boa noite)"
+)
+# Thanks by name at the start of the next speech: "Muito obrigado, Antônio",
+# "Bem, muito obrigado, Orlando Silva", "Eu que agradeço, doutor Gustavo".
+THANKS = re.compile(
+    r"\s*(?:(?:bem|bom|então|olha|ok|sim)[,.]?\s+)?"
+    r"(?:(?:muito\s+)?obrigad[oa][.!]?\s+)*"
+    r"(?:(?:muito\s+)?obrigad[oa],?|eu (?:é )?que agradeço,?)\s+",
+    re.IGNORECASE,
 )
 
 
@@ -280,10 +345,17 @@ def lowercase_name(word):
     return word[0].upper() + word[1:]
 
 
-def proper_name(text, start, *, leading_blocked_ok=False):
-    """Up to three capitalized words at text[start:], or None. Case-sensitive."""
+def proper_name(text, start, *, leading_blocked_ok=False, capitals=None):
+    """Up to three words (particles count) at text[start:], or None.
+
+    With capitals, up to that many capitalized words plus the particles
+    between them. Case-sensitive."""
     words, position = [], start
-    while len(words) < 3:
+    while (
+        len(words) < 3
+        if capitals is None
+        else sum(not word.islower() for word in words) < capitals
+    ):
         match = CAPITALIZED.match(text, position)
         if not match:
             break
@@ -501,42 +573,242 @@ def introductions(all_blocks, index, lowercase=False):
     return [item for item in found if item]
 
 
-def handovers(all_blocks, index):
-    block = all_blocks[index]
-    following = all_blocks[index + 1] if index + 1 < len(all_blocks) else None
-    if (
-        not following
-        or not following["eligible"]
-        or following["speaker_id"] == block["speaker_id"]
-    ):
-        return None, []
-    reference = block["end_seconds"]
-    if reference is None:
-        reference = block["start_seconds"]
-    begins = following["start_seconds"]
-    if (
-        reference is None
-        or begins is None
-        or not 0 <= begins - reference <= HANDOVER_SECONDS
-    ):
-        return None, []
-    text, found = block["text"], []
+def folded(name):
+    """Name words without case or accents, for comparing two mentions."""
+    plain = unicodedata.normalize("NFKD", name)
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    return plain.casefold().split()
+
+
+def same_person(a, b):
+    """"Luiz Fabiano" and "Luiz Fabiano Costa" name the same person."""
+    a, b = folded(a), folded(b)
+    short, long = sorted((a, b), key=len)
+    return bool(short) and long[: len(short)] == short
+
+
+def window(all_blocks, index):
+    """The speech of the caller before all_blocks[index], or None.
+
+    all_blocks[index] must be an eligible block. Going back, unreliable blocks
+    of nobody or of this speaker are skipped; the first eligible block is the
+    caller's. Before it, the caller's speech goes on through their own blocks,
+    eligible or not, and unreliable ones of nobody or of this speaker (a short
+    "Olá" before the caller's "Boa tarde"), up to another speaker. The
+    window ends with the caller's last eligible block. An unreliable block of
+    a third speaker after it gives None."""
+    target = all_blocks[index]["speaker_id"]
+    position = index - 1
+    while position >= 0 and not all_blocks[position]["eligible"]:
+        if all_blocks[position]["speaker_id"] not in (None, target):
+            return None
+        position -= 1
+    if position < 0 or all_blocks[position]["speaker_id"] == target:
+        return None
+    caller, last = all_blocks[position]["speaker_id"], position
+    first = position
+    while first > 0:
+        previous = all_blocks[first - 1]
+        if previous["speaker_id"] == caller or (
+            previous["speaker_id"] in (None, target) and not previous["eligible"]
+        ):
+            first -= 1
+            continue
+        break
+    parts, offset = [], 0
+    for block in all_blocks[first : last + 1]:
+        parts.append((block, offset))
+        offset += len(block["text"]) + 1
+    ends = [b["end_seconds"] for b in all_blocks[first : last + 1] if b["end_seconds"] is not None]
+    return {
+        "caller": caller,
+        "parts": parts,
+        "text": " ".join(block["text"] for block, _ in parts),
+        "end_seconds": max(ends) if ends else all_blocks[last]["start_seconds"],
+        "first": first,
+    }
+
+
+def trusted(win, start, end):
+    """The caller's eligible block holding text [start, end) off its edges."""
+    for block, offset in win["parts"]:
+        if offset <= start and end <= offset + len(block["text"]):
+            if (
+                block["eligible"]
+                and block["speaker_id"] == win["caller"]
+                and not on_edge(block, start - offset, end - offset)
+            ):
+                return block
+            return None
+    return None
+
+
+def closes_speech(text, end):
+    """True when the call at text[:end] ends the caller's speech."""
+    tail = text[end:].strip()
+    if len(tail) <= HANDOVER_TAIL:
+        return True
+    pieces = [piece.strip() for piece in re.split(r"[.!?,;…]+", tail)]
+    return all(not piece or COURTESY.fullmatch(piece) for piece in pieces)
+
+
+def person(text, start, *, leading_blocked_ok=False):
+    """A name at text[start:] after optional titles, or (None, start)."""
+    start = TITLES.match(text, start).end()
+    name, end = proper_name(
+        text, start, leading_blocked_ok=leading_blocked_ok, capitals=NAME_CAPITALS
+    )
+    if not name or folded(name)[0] in NOT_PEOPLE or AND_NAME.match(text, end):
+        return None, start
+    return name, end
+
+
+def handover_names(text):
+    """(name, cue start, name end) for every handover call in text."""
+    found = []
+    for cue in PASS_CUE.finditer(text):
+        limit = cue.end() + HANDOVER_GAP
+        stop = re.search(r"[.!?]", text[cue.end() :])
+        if stop:
+            limit = min(limit, cue.end() + stop.start())
+        for to in PASS_TO.finditer(text, cue.end()):
+            if to.start() > limit:
+                break
+            name, end = person(text, to.end())
+            if name:
+                found.append((name, cue.start(), end))
+                break
     for cue in HANDOVER_BEFORE.finditer(text):
-        name, end = proper_name(text, cue.end())
-        if name and not on_edge(block, end - len(name), end):
+        name, end = person(text, cue.end())
+        if name:
+            found.append((name, cue.start(), end))
+    for cue in CONVIDO.finditer(text):
+        name, end = person(text, cue.end())
+        if name and CONVIDO_AFTER.match(text, end):
             found.append((name, cue.start(), end))
     for cue in HANDOVER_AFTER.finditer(text):
         match = NAME_BEFORE.search(text[: cue.start()])
         if not match:
             continue
-        name, end = proper_name(text, match.start(), leading_blocked_ok=True)
-        if name and not on_edge(block, end - len(name), end):
+        name, end = person(text, match.start(), leading_blocked_ok=True)
+        if name:
             found.append((name, match.start(), cue.end()))
-    items = [
-        suggestion(name, None, "passagem", block, start, end)
-        for name, start, end in found
-    ]
-    return following["speaker_id"], [item for item in items if item]
+    kept = []
+    for name, start, end in found:
+        second = SECOND_NAME.match(text, end)
+        if not second or not person(text, second.end())[0]:
+            kept.append((name, start, end))
+    return kept
+
+
+def window_suggestion(name, kind, win, start, end):
+    text = win["text"]
+    quote = quote_around(text, start, end)
+    if not quote:
+        return None
+    left = text.find(quote, max(0, start - QUOTE_LIMIT))
+    ids, begins = [], None
+    for block, offset in win["parts"]:
+        if offset < left + len(quote) and left < offset + len(block["text"]):
+            ids.extend(block["segment_ids"])
+            if begins is None and offset + len(block["text"]) > start:
+                begins = block["start_seconds"]
+    return {
+        "name": name,
+        "role": None,
+        "kind": kind,
+        "confidence": "media",
+        "quote": quote,
+        "segment_ids": list(dict.fromkeys(ids)),
+        "start_seconds": begins,
+    }
+
+
+def handovers(all_blocks, index):
+    """Names the previous speaker gave this eligible block's speaker."""
+    win = window(all_blocks, index)
+    begins = all_blocks[index]["start_seconds"]
+    if (
+        not win
+        or win["end_seconds"] is None
+        or begins is None
+        or not 0 <= begins - win["end_seconds"] <= HANDOVER_SECONDS
+    ):
+        return []
+    text, items = win["text"], []
+    for name, start, end in handover_names(text):
+        name_start = text.rindex(name, start, end)
+        if not trusted(win, name_start, name_start + len(name)):
+            continue
+        if not closes_speech(text, max(end, name_start + len(name))):
+            continue
+        items.append(window_suggestion(name, "passagem", win, start, end))
+    return [item for item in items if item]
+
+
+def thanks(all_blocks, index):
+    """(previous speaker, suggestion) when this block opens thanking them by name."""
+    block = all_blocks[index]
+    position = index - 1
+    others = set()
+    while position >= 0 and not all_blocks[position]["eligible"]:
+        others.add(all_blocks[position]["speaker_id"])
+        position -= 1
+    # Unreliable turns in between may be nobody's, the thanker's or the
+    # previous speaker's; one of a third speaker makes the thanks unclear.
+    if position >= 0 and others - {None, block["speaker_id"], all_blocks[position]["speaker_id"]}:
+        return None, None
+    if position < 0:
+        return None, None
+    previous = all_blocks[position]
+    if previous["speaker_id"] == block["speaker_id"]:
+        return None, None
+    ended, begins = previous["end_seconds"], block["start_seconds"]
+    if ended is None or begins is None or not 0 <= begins - ended <= HANDOVER_SECONDS:
+        return None, None
+    cue = THANKS.match(block["text"])
+    if not cue:
+        return None, None
+    name, end = person(block["text"], cue.end())
+    if not name:
+        return None, None
+    start = block["text"].rindex(name, cue.end(), end)
+    if on_edge(block, start, start + len(name)):
+        return None, None
+    win = {"text": block["text"], "parts": [(block, 0)]}
+    return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue.start(), end)
+
+
+def floor_names(items):
+    """Combine handover and thanks suggestions of one speaker.
+
+    The same person in a handover and a thanks gives one high-confidence
+    suggestion with the longest form of the name. Two different people give
+    nothing, and the names come back as a conflict."""
+    if not items:
+        return [], None
+    groups = []
+    for item in items:
+        for group in groups:
+            if any(same_person(item["name"], other["name"]) for other in group):
+                group.append(item)
+                break
+        else:
+            groups.append([item])
+    if len(groups) > 1:
+        names = sorted({max((i["name"] for i in group), key=len) for group in groups})
+        return [], " / ".join(names)
+    (group,) = groups
+    kinds = {item["kind"] for item in group}
+    best = next((i for i in group if i["kind"] == "passagem"), group[0])
+    combined = dict(best)
+    combined["name"] = max((i["name"] for i in group), key=len)
+    combined["segment_ids"] = list(dict.fromkeys(x for i in group for x in i["segment_ids"]))
+    if kinds == {"passagem", "agradecimento"}:
+        combined["confidence"] = "alta"
+        confirmation = next(i for i in group if i["kind"] == "agradecimento")
+        combined["confirmation_quote"] = confirmation["quote"]
+    return [combined], None
 
 
 def deduplicated(items):
@@ -547,6 +819,10 @@ def deduplicated(items):
     for item in items:
         key = (item["name"], item["role"])
         if key in seen or (item["name"] is None and item["role"] is None):
+            continue
+        if item["role"] is None and any(
+            other["name"] and same_person(other["name"], item["name"]) for other in kept
+        ):
             continue
         seen.add(key)
         kept.append(item)
@@ -564,32 +840,46 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found = {}
+    found, floor = {}, {}
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
             continue
         found.setdefault(block["speaker_id"], []).extend(
             introductions(all_blocks, index, lowercase)
         )
-        target, items = handovers(all_blocks, index)
-        if target:
-            found.setdefault(target, []).extend(items)
+        floor.setdefault(block["speaker_id"], []).extend(handovers(all_blocks, index))
+        thanked, item = thanks(all_blocks, index)
+        if item:
+            floor.setdefault(thanked, []).append(item)
+    conflicts = []
+    for speaker, items in floor.items():
+        kept, clash = floor_names(items)
+        found.setdefault(speaker, []).extend(kept)
+        if clash:
+            conflicts.append({"type": "passagem", "value": clash, "speakers": [speaker]})
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
-    conflicts = []
     for field, kind in (("name", "nome"), ("role", "papel")):
         owners = {}
         for speaker, items in found.items():
             for item in items:
-                if item[field]:
-                    owners.setdefault(item[field].casefold(), (item[field], set()))[1].add(speaker)
-        for value, speakers in owners.values():
+                if not item[field]:
+                    continue
+                key = item[field].casefold()
+                if field == "name":
+                    key = next((k for k in owners if same_person(k, key)), key)
+                owners.setdefault(key, (item[field], set()))[1].add(speaker)
+        for key, (value, speakers) in owners.items():
             if len(speakers) < 2:
                 continue
             conflicts.append({"type": kind, "value": value, "speakers": sorted(speakers)})
             for speaker in speakers:
                 for item in found[speaker]:
-                    if item[field] and item[field].casefold() == value.casefold():
+                    if item[field] and (
+                        same_person(item[field], key)
+                        if field == "name"
+                        else item[field].casefold() == key
+                    ):
                         item[field] = None
         found = {speaker: deduplicated(items) for speaker, items in found.items()}
     return {

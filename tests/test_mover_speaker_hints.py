@@ -333,3 +333,189 @@ class SpeakerHintsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def handover_case(call, reply="Obrigado pela oportunidade.", *, gap=3, thanks=None):
+    """Caller s1 ends with call; s2 starts gap seconds later; s1 thanks after."""
+    turns = [turn(1, "s1", call, 10, end=20), turn(2, "s2", reply, 20 + gap, end=60 + gap)]
+    if thanks is not None:
+        turns.append(turn(3, "s1", thanks, 62 + gap, end=70 + gap))
+    return turns
+
+
+LONG = (
+    "Antes de ouvirmos os convidados, quero registrar que este tema exige atenção, "
+    "porque os números de acidentes no trabalho são altos e crescem a cada ano, "
+    "com impacto direto nas famílias, na Previdência e no sistema de saúde, e por "
+    "isso esta comissão vai acompanhar de perto cada proposta que surgir aqui hoje."
+)
+
+
+class FloorHandoverTest(unittest.TestCase):
+    def test_title_and_interposed_clause(self):
+        call = (
+            "Mas, ao tempo em que eu agradeço a presença de todos, eu passo a palavra "
+            "para o Dr. Luiz Fabiano Costa fazer uso desse instante."
+        )
+        result = speaker_suggestions(handover_case(call))
+        self.assertEqual(only(result, "s2"), [("Luiz Fabiano Costa", None, "passagem", "media")])
+        self.assertIn("Dr. Luiz Fabiano Costa", result["suggestions"]["s2"][0]["quote"])
+
+    def test_clause_between_cue_and_name(self):
+        call = "Passo a palavra, ao tempo em que agradeço a presença de todos, para o Dr. Luiz Fabiano Costa."
+        self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                         [("Luiz Fabiano Costa", None, "passagem", "media")])
+
+    def test_other_handover_verbs_and_titles(self):
+        cases = {
+            "Concedo a palavra à deputada Ana Paula Lima.": "Ana Paula Lima",
+            "Vou conceder a palavra agora ao Professor Marcos.": "Marcos",
+            "Passarei a palavra, inicialmente, à Sra. Helena.": "Helena",
+            "Com a palavra, o Vereador Carlos.": "Carlos",
+            "Com a palavra a Renata.": "Renata",
+            "A palavra está com a Renata.": "Renata",
+            "A palavra fica com o Senador Paulo Souza.": "Paulo Souza",
+            "Convido a Dra. Silvia a fazer uso da palavra.": "Silvia",
+            "Convido o Gustavo de Paula Oliveira para falar.": "Gustavo de Paula Oliveira",
+            "Por favor, Renata, a palavra está contigo. Seja bem-vinda.": "Renata",
+            "Então, passo a palavra ao Antônio Benedito Gonçalves, por favor.": "Antônio Benedito Gonçalves",
+        }
+        for call, name in cases.items():
+            with self.subTest(call=call):
+                self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                                 [(name, None, "passagem", "media")])
+
+    def test_cue_split_by_an_unattributed_word(self):
+        turns = [
+            turn(1, "s1", "Te ouço bem. Então, passo a", 10, end=14),
+            turn(2, None, "palavra", 14, state="overlap_or_transition", uncertain=True, end=15),
+            turn(3, "s1", "ao Antônio Benedito Gonçalves.", 15, end=18),
+            turn(4, "s2", "Boa tarde,", 19, uncertain=True, end=20),
+            turn(5, "s2", "da plenária. Faltou um pouco da minha história.", 23, end=30),
+        ]
+        self.assertEqual(only(speaker_suggestions(turns), "s2"),
+                         [("Antônio Benedito Gonçalves", None, "passagem", "media")])
+
+    def test_future_call_only_when_the_next_speaker_follows(self):
+        call = "Eu vou passar a palavra inicialmente ao doutor Luiz Fabiano, e na sequência ouviremos os que estão virtualmente."
+        self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                         [("Luiz Fabiano", None, "passagem", "media")])
+        self.assertEqual(speaker_suggestions(handover_case(call + " " + LONG))["suggestions"], {})
+
+    def test_call_in_the_middle_of_the_speech_names_nobody(self):
+        call = "Passo a palavra ao Dr. Luiz Fabiano. " + LONG
+        self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+
+    def test_courtesy_after_the_call_is_fine(self):
+        call = "Passo a palavra à Renata. Seja bem-vinda. Por favor. Boa tarde."
+        self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                         [("Renata", None, "passagem", "media")])
+
+    def test_two_names_in_one_call_name_nobody(self):
+        for call in (
+            "Vou passar a palavra, inicialmente, ao Dr. Luiz e, na sequência, à Dra. Renata.",
+            "Passo a palavra à Renata e Silvia.",
+            "Renata e Silvia, por favor.",
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+
+    def test_next_speaker_too_late(self):
+        call = "Passo a palavra à Renata."
+        self.assertEqual(speaker_suggestions(handover_case(call, gap=60))["suggestions"], {})
+        self.assertEqual(only(speaker_suggestions(handover_case(call, gap=25)), "s2"),
+                         [("Renata", None, "passagem", "media")])
+
+    def test_institution_or_lowercase_after_the_cue_is_not_a_name(self):
+        for call in (
+            "Vou passar a palavra agora para uma trabalhadora da Voz das Mulheres.",
+            "Passo a palavra à Comissão de Direitos Humanos.",
+            "Eu te passo a palavra, por favor.",
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+
+    def test_greeting_or_consulting_names_nobody(self):
+        for call in ("Boa tarde, Renata.", "Eu consulto se a Renata Rote Ruiz está conectada."):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+
+    def test_uncertain_turn_of_a_third_speaker_blocks_the_handover(self):
+        turns = [
+            turn(1, "s1", "Passo a palavra à Renata.", 10, end=12),
+            turn(2, "s3", "Pela ordem!", 12, uncertain=True, end=13),
+            turn(3, "s2", "Obrigada.", 14),
+        ]
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+
+class ThanksTest(unittest.TestCase):
+    def test_thanks_alone_is_medium(self):
+        for thanks, name in (
+            ("Muito obrigado, Antônio. Essa sua emoção é reflexo de um drama.", "Antônio"),
+            ("Muito obrigado. Muito obrigado, Luiz Fabiano. Agora seguimos.", "Luiz Fabiano"),
+            ("Bem, muito obrigado, Orlando Silva, por essa oportunidade.", "Orlando Silva"),
+            ("Eu que agradeço, doutor Gustavo. E assim encerramos.", "Gustavo"),
+            ("Obrigada, Dra. Renata.", "Renata"),
+        ):
+            with self.subTest(thanks=thanks):
+                turns = [turn(1, "s2", "Era isso que eu tinha a dizer.", 10, end=20), turn(2, "s1", thanks, 22)]
+                self.assertEqual(only(speaker_suggestions(turns), "s2"),
+                                 [(name, None, "agradecimento", "media")])
+
+    def test_handover_and_thanks_agree(self):
+        turns = handover_case(
+            "Eu passo a palavra para o Dr. Luiz Fabiano Costa.",
+            thanks="Muito obrigado, Luiz Fabiano. Seguimos.",
+        )
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Luiz Fabiano Costa", None, "passagem", "alta")])
+        self.assertIn("Muito obrigado, Luiz Fabiano", result["suggestions"]["s2"][0]["confirmation_quote"])
+        self.assertEqual(result["conflicts"], [])
+
+    def test_handover_and_thanks_disagree(self):
+        turns = handover_case("Passo a palavra à Renata.", thanks="Muito obrigado, Silvia.")
+        result = speaker_suggestions(turns)
+        self.assertEqual(result["suggestions"], {})
+        self.assertEqual(result["conflicts"], [{"type": "passagem", "value": "Renata / Silvia", "speakers": ["s2"]}])
+
+    def test_thanks_without_a_previous_speaker(self):
+        turns = [
+            turn(1, "s1", "Chamando os convidados. Renata Rote Ruiz, me ouve?", 10, end=14),
+            turn(2, None, "Renata.", 15, state="no_timestamp", uncertain=True),
+            turn(3, "s1", "Obrigado, Renata. Silvia Helena Santos?", 18),
+        ]
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+        self.assertEqual(speaker_suggestions([turn(1, "s1", "Obrigado, Renata.", 5)])["suggestions"], {})
+
+    def test_thanks_to_someone_who_did_not_just_speak(self):
+        long_ago = [turn(1, "s2", "Era isso.", 10, end=20), turn(2, "s1", "Obrigado, Renata.", 80)]
+        self.assertEqual(speaker_suggestions(long_ago)["suggestions"], {})
+        third = [
+            turn(1, "s2", "Era isso.", 10, end=20),
+            turn(2, "s3", "Aparte rápido.", 20, uncertain=True, end=21),
+            turn(3, "s1", "Obrigado, Renata.", 22),
+        ]
+        self.assertEqual(speaker_suggestions(third)["suggestions"], {})
+        late_in_speech = [
+            turn(1, "s2", "Era isso.", 10, end=20),
+            turn(2, "s1", "Bom, seguimos com a pauta e depois agradeço, obrigado, Renata.", 22),
+        ]
+        self.assertEqual(speaker_suggestions(late_in_speech)["suggestions"], {})
+
+    def test_thanks_without_a_name_or_greeting_names_nobody(self):
+        for text in ("Obrigado, deputado.", "Muito obrigado, senhor, tá bom?", "Obrigada. Boa tarde a todos.", "Boa tarde, Renata."):
+            with self.subTest(text=text):
+                turns = [turn(1, "s2", "Era isso.", 10, end=20), turn(2, "s1", text, 22)]
+                self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_same_name_from_handovers_on_two_speakers_is_a_conflict(self):
+        turns = [
+            turn(1, "s1", "Passo a palavra à Renata.", 10, end=12),
+            turn(2, "s2", "Obrigada. Era isso.", 13, end=20),
+            turn(3, "s1", "Com a palavra, a Renata Rote Ruiz.", 22, end=24),
+            turn(4, "s3", "Sou eu agora.", 25),
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(result["suggestions"], {})
+        self.assertEqual(result["conflicts"][0]["type"], "nome")
