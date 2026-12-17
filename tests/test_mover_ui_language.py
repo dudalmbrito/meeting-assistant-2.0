@@ -71,15 +71,19 @@ class InterfaceLanguageTest(unittest.TestCase):
 const assert = require("node:assert/strict");
 const L = {"português":{}, "English":{}, "中文":{}};
 let info = {languages:["português","English","中文"], ata_language:"English"};
+let uiLang = "zh";
 """
             + self.page[begin:finish]
             + """
 assert.equal(defaultAtaLang("pt"), "português");
 assert.equal(defaultAtaLang("en"), "English");
 assert.equal(defaultAtaLang("zh"), "中文");
-assert.equal(defaultAtaLang("auto"), "English");
+assert.equal(defaultAtaLang("auto"), "中文");
+uiLang = "pt";
+assert.equal(defaultAtaLang("auto"), "português");
 info = {languages:["English"], ata_language:"English"};
 assert.equal(defaultAtaLang("zh"), "English");
+assert.equal(defaultAtaLang("auto"), "English");
 """,
         )
 

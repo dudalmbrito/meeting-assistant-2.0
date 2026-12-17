@@ -534,6 +534,7 @@ const I18N = {
   selectMic:"Selecione um microfone.",confirmCancel:"Cancelar o trabalho atual? O áudio já salvo será preservado.",
   alreadyBusy:"Já existe um processamento em andamento.",uploading:"Enviando {name}…",uploadingPct:"Enviando {name}… {pct}%",
   uiLangPartial:"Algumas partes mudam de idioma depois de salvar as correções.",
+  minutesNotInUiLang:"A ata ainda não tem versão em {lang}. Use Preparar idiomas para gerar.",
  },
  en:{
   newMeeting:"New meeting",inProgress:"In progress",history:"History",searchMeeting:"Search meetings",
@@ -621,6 +622,7 @@ const I18N = {
   selectMic:"Select a microphone.",confirmCancel:"Cancel the current job? Audio already saved is kept.",
   alreadyBusy:"A job is already running.",uploading:"Uploading {name}…",uploadingPct:"Uploading {name}… {pct}%",
   uiLangPartial:"Some parts switch language after you save the corrections.",
+  minutesNotInUiLang:"These minutes have no {lang} version yet. Use Prepare languages to create it.",
  },
  zh:{
   newMeeting:"新建会议",inProgress:"进行中",history:"历史记录",searchMeeting:"搜索会议",
@@ -708,6 +710,7 @@ const I18N = {
   selectMic:"请选择麦克风。",confirmCancel:"取消当前任务？已保存的音频会保留。",
   alreadyBusy:"已有任务正在处理。",uploading:"正在上传 {name}…",uploadingPct:"正在上传 {name}… {pct}%",
   uiLangPartial:"保存修改后，部分内容才会切换语言。",
+  minutesNotInUiLang:"此纪要尚无 {lang} 版本。请使用“准备其他语言”生成。",
  },
 };
 /* i18n:end */
@@ -749,7 +752,7 @@ let info = null, live = null, hist = [], view = {mode:"start"}, timerId = null;
 // Idioma da ata da próxima reunião. Não fica salvo entre sessões: começa no
 // idioma declarado da fala (defaultAtaLang) e só muda se a pessoa escolher outro.
 let lang = null;
-let reviewDirty = false, translationView = null;
+let reviewDirty = false, translationView = null, manualMinutesLang = false;
 let currentTab = "overview", sampleEnd = null, renameTarget=null, evidenceTarget=null;
 const langOn = new Set(["pt","en","zh","other"]);
 
@@ -817,12 +820,14 @@ async function loadInfo() {
   $("#recBtn").disabled = !info.mics.length;
 }
 // Fala declarada em pt/en/zh: a ata sai no mesmo idioma. Detecção automática:
-// o idioma padrão do config.json (ata_language).
+// o idioma da interface; se ele não estiver disponível, o padrão do config.json.
 const MEETING_TO_ATA = {pt:"português", en:"English", zh:"中文"};
 function defaultAtaLang(meetingLang) {
   const languages = info?.languages || Object.keys(L);
   const own = MEETING_TO_ATA[meetingLang];
-  return own && languages.includes(own) ? own : (info?.ata_language || languages[0]);
+  if (own && languages.includes(own)) return own;
+  const ui = MEETING_TO_ATA[typeof uiLang === "undefined" ? "" : uiLang];
+  return ui && languages.includes(ui) ? ui : (info?.ata_language || languages[0]);
 }
 
 function renderLangSeg() {
@@ -835,7 +840,7 @@ function renderLangSeg() {
 }
 $("#langSeg").addEventListener("click", e => {
  const b=e.target.closest("button"); if(!b) return;
- if(view.mode==="hist" && view.data?.ata) {showTranslation(view.data,b.dataset.l);return;}
+ if(view.mode==="hist" && view.data?.ata) {manualMinutesLang=true;showTranslation(view.data,b.dataset.l);return;}
  lang=b.dataset.l; renderLangSeg(); updateRegenLabel();
 });
 $("#meetingLang").addEventListener("change", () => {
@@ -948,6 +953,7 @@ async function openHist(id, revision = null, tab = "overview") {
   setActions(id, m.files, !!a, m.revision);
   renderReview(m);
   renderTranslationStatus(m); renderLangSeg();
+  manualMinutesLang = false; showUiLanguageMinutes(m, false);
   renderHistory();
 }
 
@@ -1342,9 +1348,19 @@ async function refreshLanguages(m) {
  try{
    const data=await req("/api/meetings/"+encodeURIComponent(m.id)+"/translations?revision="+encodeURIComponent(m.revision));
    if(view.data!==m)return;Object.assign(m,data);renderTranslationStatus(m);renderLangSeg();
+   if(!manualMinutesLang)showUiLanguageMinutes(m,false);
  }catch{}
 }
 setInterval(()=>{if(view.mode==="hist"&&view.data?.revision&&Object.values(view.data.translation_status||{}).some(s=>["queued","generating"].includes(s.state)))refreshLanguages(view.data)},2500);
+// A ata aberta acompanha o idioma da interface quando a tradução desse idioma
+// já está pronta. Sem tradução, fica no idioma atual e (notify) avisa.
+function showUiLanguageMinutes(m, notify) {
+ const target = MEETING_TO_ATA[uiLang];
+ if (!m?.ata || !target || reviewDirty || view.data !== m) return;
+ if (target === (translationView || m.ata.meta?.idioma)) return;
+ if (target === m.ata.meta?.idioma || m.translations?.[target]) return showTranslation(m, target);
+ if (notify) toast(t("minutesNotInUiLang", {lang: LANG_SHORT[target] || target}));
+}
 function showTranslation(m,target) {
  if(reviewDirty)return toast(t("saveBeforeSwitch"),true);
  const canonical=target===m.ata.meta?.idioma;
@@ -1683,11 +1699,13 @@ function connect() {
 function refreshUiLanguage() {
   applyStaticTexts(); renderConnection(); renderHistory(); renderLangSeg(); updateRegenLabel(); renderLiveItem();
   loadInfo(); loadHistory(); loadRecovery();
-  if (view.mode === "start") { $("#title").textContent = t("newMeeting"); $("#subtitle").textContent = t("startSubtitle"); }
+  if (view.mode === "start") {
+    $("#title").textContent = t("newMeeting"); $("#subtitle").textContent = t("startSubtitle");
+    lang = defaultAtaLang($("#meetingLang").value); renderLangSeg(); updateRegenLabel();
+  }
   else if (view.mode === "live") renderLive();
   else if (view.mode === "hist" && !reviewDirty) {
-    const tv = translationView;
-    openHist(view.id, view.data.revision, currentTab).then(() => { if (tv && view.data?.ata) showTranslation(view.data, tv) });
+    openHist(view.id, view.data.revision, currentTab).then(() => { if (view.mode === "hist") showUiLanguageMinutes(view.data, true) });
   } else if (view.mode === "hist") {
     renderTranscript(view.data.lines, false, view.data.transcript_partial);
     renderAta(translationView ? view.data.translations?.[translationView] : view.data.ata);
