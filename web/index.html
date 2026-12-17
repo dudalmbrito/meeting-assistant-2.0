@@ -234,18 +234,29 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
   .rec-card{grid-row:auto}
 }
 @media (max-width:760px){.app{grid-template-columns:1fr}.side{display:none}}
-/* Delivery layout */
-body{font-family:Segoe UI,Arial,sans-serif}
-.top{flex-wrap:wrap;gap:12px}
-.top-actions{flex-wrap:wrap;gap:10px}
-#reviewPanel{border:1px solid #d2dce5;background:#f6f8fa;border-radius:8px;margin:8px 12px}
-#reviewPanel h3{font-size:13px;margin:12px 0 6px}
-#speakerInputs{display:flex;flex-wrap:wrap;gap:10px}
-#actionInputs fieldset{border:1px solid #cdd8e0;border-radius:6px;padding:8px;margin:6px 0;display:flex;flex-wrap:wrap;gap:8px}
-#actionInputs label{display:flex;align-items:center;gap:5px}
-.evidence-link{border:0;background:#e5eef7;color:#164a73;border-radius:4px;padding:3px 5px;cursor:pointer}
-:focus-visible{outline:2px solid #2478bd;outline-offset:2px}
-@media(max-width:900px){.top-actions{width:100%}.actions{font-size:12px}#reviewPanel{max-height:40vh!important}}
+/* Corporate workspace */
+:root{--bg:#f4f6fa;--panel:#fff;--panel-2:#f7f8fc;--border:#e0e5ed;--border-2:#c9d1e0;--text:#202b3d;--muted:#58677a;--faint:#67768b;--accent:#424bb0;--accent-2:#323d9a;--accent-soft:#e9edfc;--on-accent:#fff;--r:10px;--shadow:0 1px 2px rgba(20,33,60,.04);color-scheme:light}
+body{font-family:"Segoe UI", "Microsoft YaHei", Arial,sans-serif;letter-spacing:0}
+.app{grid-template-columns:244px minmax(0,1fr)}
+.side{background:#fbfcfe}.brand{padding:25px 20px 23px}.brand b{font-size:20px;letter-spacing:.085em;color:#303c91;font-weight:750}.brand span{display:block;font-size:12px;color:#65738a}.logo{box-shadow:none;background:#424bb0;border-radius:10px;width:40px;height:40px}
+.side-pad{padding:0 16px}.side-h{color:#61708a;padding:22px 19px 9px}.hist{padding:0 10px}.hist li{padding:12px 11px;border:1px solid transparent;margin:3px 0}.hist li.active{border-color:#dbe1f7;background:#edf0fc;color:#303c91}.hist .h-t{font-size:13px}.hist .h-s{font-size:11px}.side-foot{padding:18px 16px}
+.btn{border-radius:7px;font-size:13px;min-height:36px;box-shadow:none}.btn.sm{min-height:32px;font-size:12px}.btn.primary{background:var(--accent)}
+.top{min-height:82px;padding:20px 30px;gap:20px;flex-wrap:wrap}.top h1{font-size:21px;line-height:1.25;letter-spacing:-.035em;white-space:normal}.top-title .muted{font-size:12px;margin-top:5px}.top-actions{gap:8px}.language-control{flex-direction:column;align-items:flex-start;gap:3px}.language-control>span{font-size:10px;font-weight:600}.seg{border-radius:7px;background:#f2f4f9}.seg button{padding:6px 9px;font-size:12px;border-radius:5px}.seg button.on{background:#424bb0;color:white;box-shadow:none}
+.start{padding:24px 34px}.start-inner{max-width:1000px}.hero h2{font-size:29px;font-weight:700}.hero p{font-size:14px;margin-bottom:23px}.settings-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px;background:white;border:1px solid var(--border);border-radius:10px;padding:18px;margin-bottom:20px}.setting-field{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--muted)}select,input,textarea{border:1px solid var(--border-2);border-radius:6px;background:#fff;color:var(--text);font-family:inherit;line-height:1.45}textarea{resize:vertical}
+.cards{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto;gap:14px}.rec-card{grid-row:auto}.card{border-radius:10px;min-height:237px;padding:20px}.card h3{font-size:17px}.card p{font-size:13px}.card-ic{background:#eceffc;color:#424bb0}.card-ic.red{background:#fae9ec;color:#bc3453}.rec-btn{font-size:13px;border-radius:7px;padding:10px}.chips-row{margin-top:18px}.pill{background:transparent;border:none;padding:0 8px 0 0}
+.work{padding:18px 30px 24px;gap:0;min-height:0}.prog{border:0;box-shadow:none;background:transparent;padding:0 0 13px;border-radius:0}.prog-row{min-height:28px}.steps{margin:8px 0 0}.work.saved .steps,.work.saved .bar{display:none}.work.saved .prog{padding-bottom:10px}.badge{border-radius:6px;font-size:11px;letter-spacing:.01em;padding:4px 9px}.badge.ok{color:#186449;background:#e5f5ec}.badge.err{color:#9b4f16;background:#fff1dd}.status-txt{font-size:12px}
+.meeting-tools{min-height:42px;display:flex;align-items:center;gap:12px;padding:0 0 12px;flex-wrap:wrap}.revision-picker{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}.revision-picker select{width:auto;max-width:160px;padding:5px 8px;font-size:12px}.translation-status{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:12px}.translation-status span{border:1px solid var(--border);border-radius:5px;padding:3px 7px;background:#fff}.translation-status .ready{color:#186449;background:#e5f5ec;border-color:#cbe8d8}.translation-status .failed{color:#a0442c;background:#fce9e2}.translation-status .generating,.translation-status .queued{color:#7b5815;background:#fff5db}.save-state{font-size:12px;color:var(--muted)}.save-state.dirty{color:#a05e12;font-weight:600}
+.meeting-tabs{display:flex;gap:28px;align-items:center;border-bottom:1px solid #d3d9e5;padding:0 0 0 3px;flex:none}.meeting-tabs button{background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 6px 11px;color:#536177;font-weight:600;cursor:pointer;font-size:14px;white-space:nowrap}.meeting-tabs button[aria-selected=true]{color:#303c91;border-color:#424bb0}.meeting-tabs button span:not(:empty){font-size:11px;color:#667388;margin-left:4px;background:#e9edf6;border-radius:5px;padding:1px 5px}
+.meeting-content{flex:1;min-height:0;position:relative;display:flex;flex-direction:column;margin:0}.tab-panel{background:white;border:1px solid var(--border);border-top:0;border-radius:0 0 10px 10px;min-height:0;flex:1;display:flex;flex-direction:column;overflow:auto;position:relative}.panel-toolbar{display:flex;justify-content:space-between;align-items:center;gap:15px;border-bottom:1px solid var(--border);padding:14px 24px;flex:none}.panel-toolbar h2{margin:0;font-size:19px;font-weight:650;letter-spacing:-.02em}.panel-toolbar p{margin:3px 0 0;font-size:12px;color:var(--muted)}.ata{padding:20px 32px 24px;max-width:none;width:100%;align-self:center;flex:1}.ata h2{display:none}.ata .sec h4{font-size:13px;color:#3d4d65;text-transform:none;letter-spacing:0;font-weight:650;margin:0 0 9px}.sec{padding:0 0 11px;margin-bottom:11px;border-bottom:1px solid #edf0f5}.sec:last-child{border-bottom:0}.summary{font-size:16px;line-height:1.7;color:#25364c}.overview-grid{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,280px);gap:28px}.overview-main{min-width:0}.overview-side{background:#f7f9fc;border:1px solid #e7ebf2;border-radius:9px;padding:18px;align-self:start}.overview-side h3{font-size:13px;margin:0 0 14px}.overview-side dl{margin:0}.overview-side dt{font-size:11px;color:#65738a;margin-top:13px}.overview-side dd{margin:2px 0;font-size:13px;font-weight:600}.claim-context{border:1px solid var(--border);padding:16px;border-radius:8px;margin:0 0 12px}.claim-context textarea{width:100%;padding:9px;min-height:72px}.dialog-buttons{display:flex;justify-content:flex-end;gap:8px}.meeting-tabs button:disabled{opacity:.5;cursor:default}.claim-context .hint{font-size:12px;color:#536177}.claim-editor{padding:22px 32px;overflow:auto}.claim-editor label{display:block;font-weight:600;margin-bottom:7px}.review-notice{padding:12px 15px;background:#fff4e2;border:1px solid #f6dfb7;border-radius:7px;color:#88561e;font-size:13px;margin-bottom:20px}
+.evidence-link{border:1px solid #dbe2f0;background:#f2f5fc;color:#33468e;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}.evidence-link:hover{background:#e2e8f9}.evidence-list{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}.topic{border:none;background:#f7f8fb;border-radius:7px;padding:11px 13px}.list{gap:10px}.sec ul{padding-left:20px;margin:0}.sec li{margin:4px 0}
+.transcript-filters{display:flex;gap:8px;align-items:center}.transcript-filters select{width:auto;max-width:185px;font-size:12px;padding:7px}.filter{width:205px;background:#fff;padding:8px 10px}.tr{padding:4px 24px 24px;overflow:auto;flex:1}.ln{display:grid;grid-template-columns:76px minmax(0,1fr);padding:15px 4px;gap:18px;border-bottom:1px solid #e8edf3;border-left:0;align-items:start}.ln .ts{color:#627289;font-size:12px;padding-top:5px}.turn-head{display:flex;gap:8px;align-items:center;padding-bottom:6px;font-size:13px;font-weight:600}.turn-head .av{width:27px;height:27px}.turn-head .speaker-rename{border:none;background:transparent;color:#253653;font-size:13px;font-weight:650;padding:0;cursor:pointer;text-align:left}.turn-head .lang{padding:2px 6px}.ln .tx{font-size:14px;line-height:1.65;color:#26374a;white-space:pre-wrap}.ln.uncertain-speaker .tx{border-left:2px dashed #b78535;padding-left:10px}.uncertain-label{color:#95611d;background:#fff2da;border-radius:4px;font-size:10px;padding:2px 5px;font-weight:600}.ln:focus{background:#f0f3ff}
+.participant-list{padding:18px 24px;display:grid;gap:10px}.participant-card{display:grid;grid-template-columns:42px minmax(0,1fr) minmax(160px,1.1fr) auto;gap:16px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:15px}.participant-card .av{width:40px;height:40px;font-size:15px}.participant-card strong{display:block;font-size:14px}.participant-card small{color:#6a7890;font-size:12px}.participant-card input{width:100%;padding:8px 10px}.participant-card label{font-size:11px;color:#56657d;display:flex;flex-direction:column;gap:4px}#sampleAudio{margin:0 24px 18px;width:calc(100% - 48px)}
+.action-table-wrap{overflow:auto;padding:18px 24px}.review-table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;border:1px solid #e0e5ed;border-radius:8px;overflow:hidden}.review-table th{text-align:left;font-size:12px;color:#516178;background:#f5f7fa;padding:10px;white-space:nowrap}.review-table th:first-child{width:31%}.review-table th:nth-child(2){width:18%}.review-table th:nth-child(3){width:15%}.review-table th:nth-child(4){width:16%}.review-table th:nth-child(5){width:15%}.review-table th:last-child{width:5%}.review-table td{border-top:1px solid #e4e9f0;padding:10px;vertical-align:top}.review-table textarea,.review-table input,.review-table select{width:100%;padding:7px 8px;font-size:12px;min-width:0}.review-table textarea{min-height:65px}.review-table select{min-height:34px}.review-table .remove-action{border:0;background:transparent;color:#9a3d49;font-size:18px;cursor:pointer}.review-table tr.removed{opacity:.5;background:#f8f6f7}.empty-table{padding:14px 24px;color:var(--muted);margin:0}.action-evidence{display:flex;gap:4px;flex-wrap:wrap}#actionReadOnly{padding:18px 24px}.export-option{display:flex;align-items:center;gap:7px;padding:9px 8px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)}.action-citation{font-size:11px;color:#54647c}.action-evidence select{max-width:100%;min-height:55px}.evidence-options{max-height:45vh;overflow:auto;margin:10px 0 14px}.evidence-options label{display:flex;gap:10px;padding:9px;border-bottom:1px solid var(--border);font-size:12px;align-items:flex-start}.evidence-options input{flex:none}.evidence-options span{line-height:1.5}#renameValue{padding:8px}#evidenceDialog{width:min(680px,94vw)}.action-number{font-size:11px;color:#65758c;margin:0 0 5px}
+dialog{width:min(520px,94vw);border:1px solid var(--border);border-radius:12px;padding:24px;color:var(--text);box-shadow:0 15px 60px rgba(22,35,64,.26)}dialog::backdrop{background:#18274366}.dialog-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.dialog-header h2{font-size:18px;margin:0}dialog .settings-fields{grid-template-columns:1fr;padding:0;border:0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}:focus-visible{outline:2px solid #5667d7;outline-offset:2px}
+@media(max-width:1200px){.app{grid-template-columns:216px minmax(0,1fr)}.top,.work{padding-left:20px;padding-right:20px}.top h1{font-size:19px}.overview-grid{grid-template-columns:minmax(0,1fr) 225px;gap:20px}.transcript-filters{flex-wrap:wrap;justify-content:flex-end}.meeting-tabs{gap:15px}.review-table{min-width:775px}}
+@media(max-width:900px){.app{grid-template-columns:185px minmax(0,1fr)}.top-actions{justify-content:flex-start}.overview-grid{grid-template-columns:1fr}.overview-side{display:none}.cards{grid-template-columns:1fr}.card{min-height:0}.participant-card{grid-template-columns:40px 1fr}.participant-card label{grid-column:2}.participant-card button{grid-column:2;justify-self:start}.meeting-tabs{overflow:auto;gap:12px}.panel-toolbar{flex-wrap:wrap}.transcript-filters{justify-content:flex-start}.ata{padding:18px}}
+@media(max-width:650px){.app{grid-template-columns:1fr}.side{display:none}.top{padding:14px 12px}.work{padding:10px 12px}.meeting-tabs button{font-size:12px}.meeting-tabs{gap:12px}.tr{padding:0 10px}.ln{grid-template-columns:50px 1fr;gap:8px}.settings-fields{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -269,7 +280,7 @@ body{font-family:Segoe UI,Arial,sans-serif}
   <aside class="side">
     <div class="brand">
       <div class="logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><rect x="4" y="10" width="2.6" height="4" rx="1.3"/><rect x="8.5" y="7" width="2.6" height="10" rx="1.3"/><rect x="13" y="4.5" width="2.6" height="15" rx="1.3"/><rect x="17.4" y="8.5" width="2.6" height="7" rx="1.3"/></svg></div>
-      <div><b>Meeting Assistant</b><span>local · offline</span></div>
+      <div><b>MOVER</b><span>Meeting Assistant</span></div>
     </div>
     <div class="side-pad"><button class="btn primary block" id="newBtn"><svg class="i"><use href="#i-plus"/></svg>Nova reunião</button></div>
     <div class="live-item hidden" id="liveItem"><span class="badge rec" style="padding:0;background:none"><span class="pulse"></span></span><span id="liveTxt">Em andamento</span><span class="t" id="liveT"></span></div>
@@ -287,24 +298,13 @@ body{font-family:Segoe UI,Arial,sans-serif}
     <header class="top">
       <div class="top-title"><h1 id="title">Nova reunião</h1><div class="muted" id="subtitle">Grave, envie um áudio ou uma transcrição</div></div>
       <div class="top-actions">
-        <div class="seg-wrap">Ata em <div class="seg" id="langSeg"></div></div>
-        <label class="seg-wrap" for="contentKind">Conteúdo
-          <select id="contentKind">
-            <option value="auto">Automático</option>
-            <option value="narrative">História ou entrevista</option>
-          </select>
-        </label>
-        <label class="seg-wrap">Idioma da transcrição
-          <select id="meetingLang" title="Automático: W04. Idioma explícito: indicado para áudio monolíngue; pode degradar fala mista.">
-            <option value="auto">Detecção automática</option><option value="pt">Português</option>
-            <option value="en">English</option><option value="zh">简体中文</option>
-          </select>
-        </label>
+        <div class="seg-wrap language-control"><span>Idioma da ata</span><div class="seg" id="langSeg" aria-label="Idioma da ata"></div></div>
+        <button class="btn sm hidden" id="settingsBtn" type="button">Configurações</button>
         <div id="ataActions" class="hidden" style="display:flex;gap:8px">
-          <button class="btn sm" id="regenBtn" title="Gera a ata de novo no idioma selecionado"><svg class="i"><use href="#i-redo"/></svg><span id="regenTxt">Regerar ata</span></button>
-          <button class="btn sm hidden" id="finalizeBtn">Publicar como final</button>
+
+          <button class="btn sm hidden" id="finalizeBtn">Publicar</button>
           <button class="btn sm" id="copyBtn"><svg class="i"><use href="#i-copy"/></svg>Copiar</button>
-          <div class="menu"><button class="btn sm" id="dlBtn"><svg class="i"><use href="#i-down"/></svg>Baixar</button><div class="menu-pop hidden" id="dlPop"></div></div>
+          <div class="menu"><button class="btn sm" id="dlBtn"><svg class="i"><use href="#i-down"/></svg>Exportar</button><div class="menu-pop hidden" id="dlPop"></div></div>
         </div>
       </div>
     </header>
@@ -313,14 +313,26 @@ body{font-family:Segoe UI,Arial,sans-serif}
     <section class="start" id="startView">
       <div class="start-inner">
         <div class="busy-note hidden" id="busyNote"><svg class="i"><use href="#i-wave"/></svg><span>Há um processamento em andamento. Aguarde terminar para começar outro.</span><span class="spacer"></span><button class="btn sm" id="goLive">Acompanhar</button></div>
-        <p id="storageWarning" role="status" class="hidden"></p><p>Reuniões antigas exigem importação local. Consulte o procedimento do Stage 11.</p><p id="historyDamage" role="status" class="hidden"></p>
+        <p id="storageWarning" role="status" class="hidden"></p><p id="historyDamage" role="status" class="hidden"></p>
         <details id="recoveryPanel" class="hidden"><summary>Áudios recuperáveis</summary><ul id="recoveryList"></ul></details>
-        <div class="hero"><h2>Como vai ser a reunião?</h2><p>Transcrição e ata são geradas aqui no computador. Nada sai da máquina.</p></div>
+        <div class="hero"><h2>Iniciar</h2><p>Configure os idiomas e escolha a fonte do conteúdo.</p></div><div id="startSettings"><div class="settings-fields" id="processingFields">        <label class="setting-field" for="contentKind">Tipo de conteúdo
+          <select id="contentKind">
+            <option value="auto">Automático</option>
+            <option value="narrative">História ou entrevista</option>
+          </select>
+        </label>
+        <label class="setting-field">Idioma da transcrição
+          <select id="meetingLang" title="Automático: W04. Idioma explícito: indicado para áudio monolíngue; pode degradar fala mista.">
+            <option value="auto">Detecção automática</option><option value="pt">Português</option>
+            <option value="en">English</option><option value="zh">简体中文</option>
+          </select>
+        </label>
+</div></div>
         <div class="cards">
           <div class="card rec-card">
             <div class="card-ic red"><svg class="i"><use href="#i-mic"/></svg></div>
             <h3>Gravar ao vivo</h3>
-            <p>Grava o áudio imediatamente. Ao parar, salva o WAV e inicia a transcrição multilíngue.</p>
+            <p>Grava o áudio primeiro. A transcrição começa ao encerrar a gravação.</p>
             <div class="field">
               <label for="micSel">Microfone</label>
               <select id="micSel"></select>
@@ -367,34 +379,50 @@ body{font-family:Segoe UI,Arial,sans-serif}
           <li data-s="done"><span class="n">3</span>Pronto</li>
         </ol>
       </div>
-      <details open id="reviewPanel" class="hidden" style="padding:8px 16px;max-height:30vh;overflow:auto">
-        <summary>Identificar falantes e editar ações</summary>
-        <label>Versão da ata <select id="revisionSel"></select></label> <button class="btn sm hidden" id="restoreRevision">Restaurar como atual</button>
-        <form id="reviewForm">
-          <h3>Identificação dos participantes</h3><div id="speakerInputs"></div><h3>Revisão do plano de ação</h3><div id="actionInputs"></div><button type="button" class="btn sm" id="addAction">Adicionar ação</button><p id="editStatus" role="status"></p>
-          <button class="btn sm" type="submit">Salvar correções</button>
-        </form>
-      </details>
-      <div id="micMeter" class="hidden"><label>Nível do microfone <meter id="micLevel" min="0" max="1" value="0"></meter></label> <span id="micSilence" role="status"></span></div><div class="panes">
-        <div class="pane">
-          <div class="pane-h">
-            <h3>Transcrição</h3><span class="count" id="lineCount"></span>
-            <span class="spacer"></span>
-            <div class="lf" id="langFilter"></div>
-            <input class="filter" id="trFilter" placeholder="Filtrar…">
-          </div>
-          <div class="tr" id="tr"></div>
-          <button class="btn sm jump hidden" id="jumpBtn">↓ Acompanhar ao vivo</button>
-        </div>
-        <div class="pane">
-          <div class="pane-h"><h3>Ata</h3><span class="spacer"></span><span class="count" id="ataLang"></span></div>
-          <div class="ata" id="ata"></div>
-        </div>
+      <div id="micMeter" class="hidden"><label>Nível do microfone <meter id="micLevel" min="0" max="1" value="0"></meter></label> <span id="micSilence" role="status"></span></div>
+      <div id="reviewPanel" class="meeting-tools hidden">
+        <div class="revision-picker"><label for="revisionSel">Versão</label><select id="revisionSel"></select><button class="btn sm hidden" id="restoreRevision">Restaurar</button></div>
+        <div id="translationStatus" class="translation-status" role="status"></div>
+        <button class="btn sm hidden" id="prepareLanguages">Preparar idiomas</button>
+        <span class="spacer"></span><span class="save-state" id="editStatus" role="status"></span>
+        <button class="btn primary sm" type="submit" form="reviewForm" id="saveBtn">Salvar correções</button>
       </div>
+      <nav id="meetingTabs" class="meeting-tabs" role="tablist" aria-label="Detalhes da reunião">
+        <button type="button" role="tab" data-tab="overview" aria-controls="overviewPanel" aria-selected="true">Visão geral</button>
+        <button type="button" role="tab" data-tab="transcript" aria-controls="transcriptPanel" aria-selected="false">Transcrição</button>
+        <button type="button" role="tab" data-tab="participants" aria-controls="participantsPanel" aria-selected="false">Participantes <span id="participantCount"></span></button>
+        <button type="button" role="tab" data-tab="actions" aria-controls="actionsPanel" aria-selected="false">Plano de ação <span id="actionCount"></span></button>
+      </nav>
+      <form id="reviewForm" class="meeting-content">
+        <section class="tab-panel" id="overviewPanel" role="tabpanel">
+          <div class="panel-toolbar"><div><h2>Visão geral</h2><p id="overviewNote">Revise as informações e as evidências antes de publicar.</p></div><button type="button" class="btn sm hidden" id="editClaims">Editar conteúdo</button></div>
+          <div id="ata" class="ata"></div>
+          <div id="claimInputs" class="claim-editor hidden"></div>
+          <span class="hidden" id="ataLang"></span>
+        </section>
+        <section class="tab-panel hidden" id="transcriptPanel" role="tabpanel">
+          <div class="panel-toolbar"><div><h2>Transcrição</h2><p id="lineCount"></p></div><div class="transcript-filters"><select id="speakerFilter" aria-label="Filtrar participante"><option value="">Todos os participantes</option></select><div class="lf" id="langFilter"></div><input class="filter" id="trFilter" aria-label="Buscar na transcrição" placeholder="Buscar na transcrição"></div></div>
+          <div class="tr" id="tr"></div><button type="button" class="btn sm jump hidden" id="jumpBtn">Acompanhar ao vivo ↓</button>
+        </section>
+        <section class="tab-panel hidden" id="participantsPanel" role="tabpanel">
+          <div class="panel-toolbar"><div><h2>Participantes</h2><p>Identifique os falantes. Atribuições incertas permanecem sinalizadas.</p></div></div>
+          <div id="speakerInputs" class="participant-list"></div>
+          <audio id="sampleAudio" controls class="hidden" preload="none"></audio>
+        </section>
+        <section class="tab-panel hidden" id="actionsPanel" role="tabpanel">
+          <div class="panel-toolbar"><div><h2>Plano de ação</h2><p>Confirme os compromissos e preencha apenas informações sustentadas.</p></div><button type="button" class="btn primary sm" id="addAction">+ Adicionar ação</button></div>
+          <div id="actionReadOnly" class="hidden"></div>
+          <div class="action-table-wrap"><table class="review-table"><thead><tr><th>Ação</th><th>Responsável</th><th>Prazo</th><th>Situação</th><th>Evidência</th><th><span class="sr-only">Remover</span></th></tr></thead><tbody id="actionInputs"></tbody></table></div>
+          <p id="emptyActions" class="empty-table">Nenhuma ação registrada.</p>
+        </section>
+      </form>
     </section>
   </main>
 </div>
-<div id="toasts"></div>
+<dialog id="processingDialog"><div class="dialog-header"><h2>Configurações de processamento</h2><button type="button" class="btn ghost sm" id="closeSettings" aria-label="Fechar">×</button></div><div id="dialogSettings"></div><p class="muted">A regeneração cria outra versão usando a transcrição existente. Alterar o idioma da transcrição cria uma nova reunião a partir do áudio salvo, quando disponível.</p><div class="dialog-buttons"><button class="btn" id="reprocessBtn" type="button">Reprocessar áudio</button><button class="btn primary" id="regenBtn" type="button"><span id="regenTxt">Regenerar ata</span></button></div></dialog>
+<dialog id="renameDialog"><div class="dialog-header"><h2>Identificar participante</h2><button type="button" class="btn ghost sm" id="closeRename">×</button></div><label class="setting-field">Nome de exibição<input id="renameValue" maxlength="100" placeholder="Nome do participante"></label><p class="muted">O nome corrigido será salvo com as outras alterações da reunião.</p><button type="button" class="btn primary" id="applyRename">Aplicar nome</button></dialog>
+<dialog id="evidenceDialog"><div class="dialog-header"><h2>Selecionar evidências</h2><button class="btn ghost sm" type="button" id="closeEvidence">×</button></div><input id="evidenceSearch" class="filter" aria-label="Buscar trechos" placeholder="Buscar trechos"><div id="evidenceOptions" class="evidence-options"></div><button class="btn primary" type="button" id="applyEvidence">Selecionar</button></dialog>
+<div id="toasts" aria-live="polite"></div>
 
 <script>
 "use strict";
@@ -422,6 +450,7 @@ const TR_PHASES = new Set(["starting","decoding","loading","transcribing","diari
 let info = null, live = null, hist = [], view = {mode:"start"}, timerId = null;
 let lang = store.get("ma.lang", null);
 let reviewDirty = false, translationView = null;
+let currentTab = "overview", sampleEnd = null, renameTarget=null, evidenceTarget=null;
 const langOn = new Set(["pt","en","zh","other"]);
 
 /* ------------------------------------------------------------------ API */
@@ -457,7 +486,7 @@ function toast(msg, err = false) {
   const t = document.createElement("div");
   t.className = "toast" + (err ? " err" : "");
   t.textContent = msg;
-  $("#toasts").append(t);
+  $("#toasts").replaceChildren(t);
   setTimeout(() => t.remove(), err ? 7000 : 3200);
 }
 
@@ -489,15 +518,18 @@ async function loadInfo() {
 }
 
 function renderLangSeg() {
-  $("#langSeg").innerHTML = (info?.languages || Object.keys(L)).map(l =>
-    `<button data-l="${esc(l)}" class="${l === lang ? "on" : ""}">${LANG_SHORT[l] || esc(l)}</button>`).join("");
+ const meeting = view.mode === "hist" ? view.data : null;
+ const selected = meeting?.ata ? (translationView || meeting.ata.meta?.idioma) : lang;
+ $("#langSeg").innerHTML=(info?.languages || Object.keys(L)).map(l=>{
+   const state=meeting?.translation_status?.[l]?.state;
+   return `<button type="button" data-l="${esc(l)}" class="${l===selected?"on":""}" aria-pressed="${l===selected}" title="${esc(state || "")}">${LANG_SHORT[l] || esc(l)}</button>`;
+ }).join("");
 }
 $("#langSeg").addEventListener("click", e => {
-  const b = e.target.closest("button"); if (!b) return;
-  lang = b.dataset.l; store.set("ma.lang", lang); renderLangSeg(); updateRegenLabel();
-  if (view.mode === "hist" && view.data?.ata) showTranslation(view.data, lang);
+ const b=e.target.closest("button"); if(!b) return;
+ if(view.mode==="hist" && view.data?.ata) {showTranslation(view.data,b.dataset.l);return;}
+ lang=b.dataset.l; store.set("ma.lang",lang); renderLangSeg(); updateRegenLabel();
 });
-
 $("#meetingLang").addEventListener("change", () => store.set("ma.meetingLanguage", $("#meetingLang").value));
 async function loadHistory() {
   try {
@@ -525,10 +557,43 @@ $("#histSearch").addEventListener("input", renderHistory);
 $("#hist").addEventListener("click", e => { const li = e.target.closest("li[data-id]"); if (li) openHist(li.dataset.id) });
 
 /* ------------------------------------------------------------------ views */
+function selectTab(name) {
+ if(document.querySelector("#meetingTabs [data-tab="+name+"]")?.disabled)return;
+ currentTab=name;
+ document.querySelectorAll("#meetingTabs [data-tab]").forEach(button => {
+   const selected=button.dataset.tab===name;
+   button.setAttribute("aria-selected",String(selected)); button.tabIndex=selected?0:-1;
+ });
+ document.querySelectorAll(".tab-panel").forEach(panel=>panel.classList.toggle("hidden",panel.id!==name+"Panel"));
+}
+$("#meetingTabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b)selectTab(b.dataset.tab)});
+$("#meetingTabs").addEventListener("keydown",e=>{
+ const tabs=[...document.querySelectorAll("#meetingTabs [data-tab]")];
+ const index=tabs.indexOf(e.target); if(index<0 || !["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+ e.preventDefault(); const next=e.key==="Home"?0:e.key==="End"?tabs.length-1:(index+(e.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;
+ selectTab(tabs[next].dataset.tab);tabs[next].focus();
+});
+function configureSettings(mode) {
+ if(mode==="start"){
+   $("#startSettings").append($("#processingFields"));$("#meetingLang").disabled=false;$("#settingsBtn").classList.add("hidden");
+ } else $("#settingsBtn").classList.toggle("hidden",mode!=="hist");
+}
+$("#settingsBtn").onclick=()=>{
+ $("#dialogSettings").append($("#processingFields"));$("#meetingLang").disabled=!view.data?.playback_available;$("#reprocessBtn").disabled=!view.data?.playback_available;
+ $("#processingDialog").showModal();
+};
+$("#closeSettings").onclick=()=>$("#processingDialog").close();
+$("#reprocessBtn").onclick=async()=>{
+ const m=view.data;if(!m||reviewDirty)return toast("Salve as correções primeiro.",true);
+ if(!confirm("Criar uma nova reunião com o áudio salvo? O histórico original será mantido."))return;
+ try{await post("/api/meetings/"+encodeURIComponent(m.id)+"/reprocess",{revision:m.revision,edit_token:m.edit_token,lang:m.ata?.meta?.idioma||lang,declared:$("#meetingLang").value,content_kind:$("#contentKind").value});$("#processingDialog").close();showLive()}catch(e){toast(e.message,true)}
+};
+window.addEventListener("beforeunload",e=>{if(reviewDirty){e.preventDefault();e.returnValue="";}});
 function showStart() {
   if (typeof reviewDirty !== "undefined" && reviewDirty && !confirm("Descartar correções não salvas?")) return;
   if (typeof reviewDirty !== "undefined") { reviewDirty=false; translationView=null; }
   view = {mode:"start"};
+  if (typeof configureSettings === "function") configureSettings("start");
   $("#contentKind").value = "auto";
   $("#meetingLang").value = store.get("ma.meetingLanguage", info?.meeting_language || "auto");
   $("#startView").classList.remove("hidden"); $("#workView").classList.add("hidden");
@@ -536,27 +601,32 @@ function showStart() {
   $("#subtitle").textContent = "Grave, envie um áudio ou uma transcrição";
   $("#ataActions").classList.add("hidden");
   $("#busyNote").classList.toggle("hidden", !isBusy());
-  renderHistory();
+  if(typeof renderLangSeg==="function")renderLangSeg(); renderHistory();
 }
 function showWork() { $("#startView").classList.add("hidden"); $("#workView").classList.remove("hidden") }
 
 function showLive() {
-  view = {mode:"live"};
+  if(reviewDirty&&!confirm("Descartar correções não salvas?")) return;
+  reviewDirty=false;translationView=null;view = {mode:"live"};
+  configureSettings("live");$("#workView").classList.remove("saved");
+ $("#participantCount").textContent="";$("#actionCount").textContent="";$("#speakerInputs").replaceChildren();$("#actionInputs").replaceChildren();$("#claimInputs").replaceChildren();$("#speakerFilter").replaceChildren(new Option("Todos os participantes",""));$("#trFilter").value="";
+ $("#meetingTabs [data-tab=participants]").disabled=true;$("#meetingTabs [data-tab=actions]").disabled=true;selectTab("transcript");
   $("#reviewPanel").classList.add("hidden");
   showWork(); renderLive(); renderHistory();
 }
 
-async function openHist(id, revision = null) {
+async function openHist(id, revision = null, tab = "overview") {
   if (reviewDirty && !confirm("Descartar as correções não salvas?")) return;
   reviewDirty = false; translationView = null;
   let m;
   try { m = await req("/api/meetings/" + encodeURIComponent(id) + (revision ? "?revision=" + encodeURIComponent(revision) : "")) } catch (e) { return toast(e.message, true) }
   view = {mode:"hist", id, data:m};
-  showWork();
+  showWork(); configureSettings("hist"); $("#workView").classList.add("saved"); $("#meetingTabs [data-tab=participants]").disabled=false;$("#meetingTabs [data-tab=actions]").disabled=false;selectTab(tab);
   const a = m.ata;
   $("#title").textContent = a?.titulo || id;
-  $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).join(" · ") : id;
-  setProgress(a ? (m.transcript_partial || a.generation_status === "partial" ? "partial" : "hist") : "hist-noata", a ? "Reunião salva" : "A transcrição está salva, mas ainda não tem ata.", null);
+  $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.duracao, (m.speakers?.length || 0) + " participantes"].filter(Boolean).join(" · ") : id;
+  setProgress(a ? (m.transcript_partial || a.generation_status === "partial" ? "partial" : "hist") : "hist-noata", a ? (m.transcript_partial ? "Transcrição incompleta; trechos podem faltar." : a.generation_status==="partial" ? "Ata parcial; parte do conteúdo não foi processada." : "Transcrição e ata salvas.") : "Transcrição salva; ata ainda não gerada.", null);
+  $("#trFilter").value="";$("#speakerFilter").value="";
   renderTranscript(m.lines, false, m.transcript_partial);
   renderAta(a, a ? null : "noata");
   $("#micMeter").classList.add("hidden");
@@ -564,6 +634,7 @@ async function openHist(id, revision = null) {
   $("#meetingLang").value = m.meeting_language;
   setActions(id, m.files, !!a, m.revision);
   renderReview(m);
+  renderTranslationStatus(m); renderLangSeg();
   renderHistory();
 }
 
@@ -572,6 +643,12 @@ const isBusy = () => live && BUSY.has(live.phase);
 
 function onEvent(ev) {
   switch (ev.type) {
+    case "translation":
+      if(view.mode==="hist" && view.id===ev.id && view.data.revision===ev.revision){
+        // Fetch current bindings instead of accepting a stale edit-token event.
+        refreshLanguages(view.data);
+      }
+      break;
     case "snapshot":
       live = ev.state;
       if (isBusy() && view.mode === "start" && !$("#startView").dataset.touched) showLive();
@@ -587,7 +664,8 @@ function onEvent(ev) {
       break;
     case "phase":
       if (!live) return; live.phase = ev.phase; Object.assign(live, ev.extra || {});
-      if (view.mode === "live") { renderProgressLive(); renderHeaderLive(); if (!live.ata) renderAta(null, ataPlaceholder()) }
+      if (ev.phase === "error") live.status = "Processamento interrompido. Consulte a recuperação.";
+      if (view.mode === "live") { renderProgressLive(); renderHeaderLive(); if (!live.lines?.length)renderTranscript([],true,live.transcript_partial); if (!live.ata) renderAta(null, ataPlaceholder()) }
       if (ev.phase === "error") toast(ev.extra?.error || "Erro no processamento.", true);
       if (["done","partial","error","cancelled","empty"].includes(ev.phase)) {
         loadHistory(); loadRecovery();
@@ -709,27 +787,45 @@ $("#liveItem").addEventListener("click", showLive);
 
 /* ------------------------------------------------------------------ transcrição */
 const LINE_RE = /^\[(\d+:\d+:\d+|--:--:--)\]\s*\[([\w?-]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/;
-function lineEl(raw, fresh) {
-  const m = raw.match(LINE_RE);
-  const div = document.createElement("div");
-  div.className = "ln" + (fresh ? " new" : "");
-  const [ts, lg, tx] = m ? [m[1].replace(/^00:/, ""), m[2], (m[3] ? m[3] + " · " : "") + m[4]] : ["", "", raw];
-  const key = ["pt","en","zh"].includes(lg) ? lg : "other";
-  const uncertain = m?.[3]?.startsWith("?");
-  if (uncertain) {
-    div.classList.add("uncertain-speaker");
-    div.title = "Atribuição de falante incerta";
-  }
-  div.dataset.lang = key; div.dataset.text = tx.toLowerCase();
-  div.innerHTML = `<span class="ts">${esc(ts)}</span><span class="lang ${key}">${esc(lg || "—")}</span><span class="tx">${esc(tx)}</span>`;
-  applyFilter(div);
-  return div;
+function personName(id, m=view.data) { return m?.speaker_names?.[id] || m?.speaker_labels?.[id] || (m?.speakers?.includes(id)?"Speaker "+(m.speakers.indexOf(id)+1):id) || "Falante desconhecido"; }
+function personAvatar(id, name, uncertain=false) {
+ if(uncertain && !id)return avatar("?",true);
+ let h=0;for(const c of String(id||name))h=(h*31+c.charCodeAt(0))>>>0;
+ const initials=String(name||"?").split(/\s+/).slice(0,2).map(w=>w[0]||"").join("").toUpperCase()||"?";
+ return `<span class="av" style="background:${COLORS[h%COLORS.length]}">${esc(initials)}</span>`;
 }
+function lineEl(raw, fresh, index=null) {
+ const match=raw.match(LINE_RE); const turn=index===null?null:view.data?.source_turns?.[index];
+ const div=document.createElement("div");div.className="ln"+(fresh?" new":"");
+ const ts=match?match[1].replace(/^00:/,""):"", lg=match?.[2]||"?", text=match?.[4]??raw;
+ const id=turn?.speaker_id; const uncertain=turn?turn.speaker_state!=="assigned":match?.[3]?.startsWith("?");
+ const name=id?personName(id):match?.[3]?.replace(/^\?\s*·\s*/,"")||"Falante desconhecido";
+ const key=["pt","en","zh"].includes(lg)?lg:"other";
+ div.classList.toggle("uncertain-speaker",!!uncertain);
+ div.dataset.lang=key;div.dataset.text=(name+" "+text).toLowerCase();div.dataset.speakerRow=id||"";
+ div.innerHTML=`<span class="ts">${esc(ts||"—")}</span><div><div class="turn-head">${personAvatar(id,name,uncertain)}<button class="speaker-rename" type="button" ${id?'data-rename="'+esc(id)+'"':"disabled"}>${esc(name)}</button><span class="lang ${key}">${esc(lg)}</span>${uncertain?'<span class="uncertain-label">Atribuição incerta</span>':""}</div><div class="tx">${esc(text)}</div></div>`;
+ applyFilter(div);return div;
+}
+$("#tr").addEventListener("click",e=>{
+ const b=e.target.closest("[data-rename]");if(!b||view.mode!=="hist")return;
+ renameTarget=[...document.querySelectorAll("input[data-speaker]")].find(x=>x.dataset.speaker===b.dataset.rename);
+ if(!renameTarget||renameTarget.disabled)return;
+ $("#renameValue").value=renameTarget.value;$("#renameValue").placeholder=personName(b.dataset.rename);$("#renameDialog").showModal();$("#renameValue").focus();
+});
+$("#closeRename").onclick=()=>$("#renameDialog").close();
+$("#applyRename").onclick=()=>{
+ if(!renameTarget)return;
+ renameTarget.value=$("#renameValue").value;dirtyReview();
+ const id=renameTarget.dataset.speaker,name=renameTarget.value||personName(id);
+ for(const row of document.querySelectorAll("#tr [data-rename]"))if(row.dataset.rename===id)row.textContent=name;
+ $("#renameDialog").close();
+};
+$("#speakerFilter").addEventListener("change",()=>{document.querySelectorAll("#tr .ln").forEach(applyFilter);updateCount()});
 function renderTranscript(lines, isLive, partial = false) {
   const tr = $("#tr");
   tr.innerHTML = "";
   if (!lines.length) {
-    const msg = isLive && live && BUSY.has(live.phase)
+    const msg = isLive && live?.phase==="error" ? ["Processamento interrompido","Consulte os áudios recuperáveis no início."] : isLive && live && BUSY.has(live.phase)
       ? (live.phase === "recording" ? ["Ouvindo…", "As falas aparecem depois que a gravação terminar."] : ["Preparando…", live.status || ""])
       : ["Sem transcrição", "Nenhuma fala reconhecida."];
     tr.innerHTML = `<div class="empty-state"><div><div class="ic">${icon("i-wave")}</div><b>${esc(msg[0])}</b>${esc(msg[1])}</div></div>`;
@@ -740,7 +836,7 @@ function renderTranscript(lines, isLive, partial = false) {
       warning.textContent = "Transcrição parcial · consulte o texto original e os avisos no JSON.";
       frag.append(warning);
     }
-    lines.forEach(l => frag.append(lineEl(l, false)));
+    lines.forEach((l,i) => frag.append(lineEl(l, false, isLive?null:i)));
     tr.append(frag);
     if (isLive) tr.scrollTop = tr.scrollHeight;
   }
@@ -766,7 +862,7 @@ $("#jumpBtn").addEventListener("click", () => { const tr = $("#tr"); tr.scrollTo
 function buildLangFilter(lines) {
   const found = new Set(lines.map(l => (l.match(LINE_RE) || [])[2]).filter(Boolean).map(l => ["pt","en","zh"].includes(l) ? l : "other"));
   const keys = ["pt","en","zh","other"].filter(k => found.has(k));
-  const html = keys.length > 1 ? keys.map(k => `<button data-k="${k}" class="${langOn.has(k) ? "on" : ""}">${k === "other" ? "?" : k}</button>`).join("") : "";
+  const html = keys.length > 1 ? keys.map(k => `<button type="button" data-k="${k}" class="${langOn.has(k) ? "on" : ""}">${k === "other" ? "?" : k}</button>`).join("") : "";
   if ($("#langFilter").innerHTML !== html) $("#langFilter").innerHTML = html;
 }
 $("#langFilter").addEventListener("click", e => {
@@ -777,10 +873,11 @@ $("#langFilter").addEventListener("click", e => {
 $("#trFilter").addEventListener("input", () => { document.querySelectorAll("#tr .ln").forEach(applyFilter); updateCount() });
 function applyFilter(div) {
   const q = $("#trFilter").value.trim().toLowerCase();
-  const show = langOn.has(div.dataset.lang) && (!q || div.dataset.text.includes(q));
+  const speaker = $("#speakerFilter").value;
+  const show = langOn.has(div.dataset.lang) && (!speaker || div.dataset.speakerRow===speaker) && (!q || div.dataset.text.includes(q));
   div.classList.toggle("hidden", !show);
   const tx = div.querySelector(".tx"), raw = tx.textContent;
-  if (q && show) {
+  if (q && show && raw.toLowerCase().includes(q)) {
     const i = raw.toLowerCase().indexOf(q);
     tx.innerHTML = esc(raw.slice(0, i)) + "<mark>" + esc(raw.slice(i, i + q.length)) + "</mark>" + esc(raw.slice(i + q.length));
   } else if (tx.querySelector("mark")) tx.textContent = raw;
@@ -811,65 +908,48 @@ function renderAta(a, placeholder) {
       noata: ["Ainda sem ata", "Escolha o idioma acima e gere a ata desta transcrição."],
     }[placeholder] || ["Ata", ""];
     const skel = placeholder === "gen" ? `<div class="skel" style="width:100%;max-width:520px;margin:18px auto 0"><i style="width:60%"></i><i></i><i style="width:85%"></i><i style="width:70%"></i></div>` : "";
-    const btn = placeholder === "noata" ? `<div style="margin-top:14px"><button class="btn primary" id="genBtn">${icon("i-redo")}Gerar ata</button></div>` : "";
+    const btn = placeholder === "noata" ? `<div style="margin-top:14px"><button class="btn primary" type="button" id="genBtn">${icon("i-redo")}Gerar ata</button></div>` : "";
     el.innerHTML = `<div class="empty-state" style="height:100%"><div><div class="ic">${icon("i-doc")}</div><b>${esc(ph[0])}</b>${esc(ph[1])}${btn}${skel}</div></div>`;
     $("#genBtn")?.addEventListener("click", regen);
     return;
   }
-  const T = L[a.meta?.idioma] || L["português"];
-  const isNone = v => !v || [T.nd, T.ni, L["português"].nd, L["português"].ni].includes(v.trim().toLowerCase());
-  const cnt = n => n ? `<span class="n">${n}</span>` : "";
-  const sec = (title, n, body) => `<div class="sec"><h4>${esc(title)}${cnt(n)}</h4>${body}</div>`;
-  const dash = '<span class="dash">—</span>';
-  const meta = a.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).map(m => `<span>${esc(m)}</span>`).join("") : "";
-  let h = `<h2>${esc(a.titulo || "Ata de reunião")}</h2><div class="meta">${meta}</div>`;
-  const extra = {
-    "português": ["Geração parcial", "Fatos", "Riscos", "Minuta para revisão"],
-    "English": ["Partial generation", "Facts", "Risks", "Draft for review"],
-    "中文": ["部分生成", "事实", "风险", "待审核草稿"]
+  const T=L[a.meta?.idioma]||L["português"];
+  const extra={"português":["Fatos","Riscos","Propostas","Evidências","Minuta para revisão","Parcial","Revisada","Participantes","Duração","Idioma"],"English":["Findings","Risks","Proposals","Evidence","Draft for review","Partial","Reviewed","Participants","Duration","Language"],"中文":["事实","风险","提议","证据","待审核草稿","部分","已审核","参与者","时长","语言"]}[a.meta?.idioma]||[];
+  const [facts,risks,proposals,evidence,draft,partial,reviewed,people,duration,language]=extra;
+  const sections=[];
+  const sec=(title,body)=>`<section class="sec"><h4>${esc(title)}</h4>${body}</section>`;
+  const cleanText=t=>String(t||"").replace(/\s*\(ref:\d+(?:\s*,\s*\d+)*\)/gi,"");
+  const list=(title,entries,category)=> {
+    if(!entries?.length)return;
+    const unique=[...new Set(entries.filter(Boolean))].filter(t=>t!==a.resumo);
+    if(!unique.length)return;
+    sections.push(sec(title,"<ul>"+unique.map(text=>{
+      const item=(a.structured_items||[]).find(x=>x.category===category&&x.text===text);
+      return "<li>"+esc(cleanText(text))+(item?.evidence?.length?'<div class="evidence-list">'+item.evidence.map(evidenceLink).join("")+"</div>":"")+"</li>";
+    }).join("")+"</ul>"));
   };
-  const [partial, facts, risks, draft] = extra[a.meta?.idioma] || extra["português"];
-  if (a.publication_status === "final") h += '<p role="status">Final · revisada</p>';
-  if (a.semantic_review_status === "unreviewed") h += `<p role="status">${esc(draft)}</p>`;
-  if (a.minutes_architecture === "mover-e11-d-sequential-unvalidated-v1")
-    h += '<p role="status">Reunião longa · extração sequencial ainda não validada.</p>';
-  if (a.generation_status === "partial" || a.transcript_partial) h += `<p role="status">${esc(partial)}</p>`;
-  for (const [label, entries] of [[facts, a.fatos], [risks, a.riscos]]) {
-    if (entries?.length) h += sec(label, entries.length,
-      '<ul>' + entries.map(entry => '<li>' + esc(entry) + '</li>').join('') + '</ul>');
-  }
-  h += sec(T.resumo, 0, a.resumo ? `<p class="summary">${esc(a.resumo)}</p>` : dash);
-  h += sec(T.acoes, a.acoes?.length, a.acoes?.length ? `<table class="actions"><thead><tr><th>${esc(T.resp)}</th><th>${esc(T.tarefa)}</th><th>${esc(T.prazo)}</th><th>Evidência</th></tr></thead><tbody>${
-    a.acoes.map(x => { const nr = isNone(x.responsavel), np = isNone(x.prazo);
-      return `<tr><td><span class="who ${nr ? "none" : ""}">${avatar(x.responsavel || "", nr)}${esc(x.responsavel || T.nd)}</span></td><td>${esc(x.tarefa)}</td><td><span class="due ${np ? "none" : ""}">${esc(x.prazo || T.nd)}</span></td><td>${(x.evidence || []).map(evidenceLink).join(" ")}</td></tr>` }).join("")
-    }</tbody></table>` : dash);
-  h += sec(T.decisoes, a.decisoes?.length, a.decisoes?.length ? `<ul class="list dec">${a.decisoes.map(d => `<li><span class="ic">${icon("i-check")}</span><span>${esc(d)}</span></li>`).join("")}</ul>` : dash);
-  h += sec(T.topicos, a.topicos?.length, a.topicos?.length ? `<div class="topics">${a.topicos.map(t => `<div class="topic"><b>${esc(t.titulo)}</b><p>${esc(t.resumo)}</p></div>`).join("")}</div>` : dash);
-  h += sec(T.prox, a.proximos_passos?.length, a.proximos_passos?.length ? `<ul class="list next">${a.proximos_passos.map((p, i) => `<li><span class="ic">${i + 1}</span><span>${esc(p)}</span></li>`).join("")}</ul>` : dash);
-  h += sec(T.pend, a.pendencias?.length, a.pendencias?.length ? `<ul class="list pend">${a.pendencias.map(p => `<li><span class="ic">${icon("i-alert")}</span><span>${esc(p)}</span></li>`).join("")}</ul>` : dash);
-  if (a.propostas?.length) {
-    const title = {"English":"Proposals","中文":"提案"}[a.meta?.idioma] || "Propostas";
-    h += sec(title, a.propostas.length, '<ul>' +
-      a.propostas.map(proposal => '<li>' + esc(proposal) + '</li>').join('') + '</ul>');
-  }
-  const references = Array.isArray(a.structured_items) ? a.structured_items : [];
-  if (references.length) {
-    h += '<details class="sec"><summary>Evidências da ata</summary>' + references.map(item =>
-      '<p><strong>' + esc(item.text) + '</strong> · ' +
-      item.evidence.map(ref => evidenceLink(ref) + ' (' +
-        esc((a.evidence_source_segments?.[ref.segment_id] || [ref.segment_id]).join(', ')) +
-        ')' + (a.evidence_participants?.[ref.segment_id] ? ' · ' + esc(a.evidence_participants[ref.segment_id]) : a.uncertain_evidence?.includes(ref.segment_id) ? ' · atribuição incerta' : '') + (a.evidence_timestamps?.[ref.segment_id]?.every(Number.isFinite)
-          ? ' [' + esc(a.evidence_timestamps[ref.segment_id].join('–')) + ' s]' : '') +
-        ' “' + esc(ref.quote) + '”').join(' · ') + '</p>').join('') + '</details>';
-  }
-  el.innerHTML = h;
-  el.scrollTop = 0;
+  if(a.resumo)sections.push(sec(T.resumo,`<p class="summary">${esc(cleanText(a.resumo))}</p>`+summaryReferences((a.structured_items||[]).filter(x=>x.category==="summary").flatMap(x=>x.evidence||[]))));
+  if(a.topicos?.length)sections.push(sec(T.topicos,a.topicos.map(t=>`<article class="topic"><b>${esc(cleanText(t.titulo))}</b>${t.resumo?'<p>'+esc(cleanText(t.resumo))+'</p>':""}</article>`).join("")));
+  list(facts,a.fatos,"fact");list(T.decisoes,a.decisoes,"decision");list(proposals,a.propostas,"proposal");list(risks,a.riscos,"risk");list(T.prox,a.proximos_passos,"next_step");list(T.pend,a.pendencias,"question");
+  let warning="";
+  if(a.generation_status==="partial"||a.transcript_partial)warning=`<div class="review-notice">${esc(partial)} · ${a.transcript_partial?"A transcrição possui lacunas de texto ou tempo.":"Nem todo o conteúdo foi processado."} Revise o material antes de compartilhar.</div>`;
+  else if(a.translation_status)warning='<div class="review-notice">Tradução da versão salva. Revisão semântica independente pendente.</div>';
+  if(a.manual_claim_edits?.length)warning+='<p class="muted">Conteúdo corrigido manualmente. Referências originais preservadas.</p>';
+  const refs=(a.structured_items||[]).filter(item=>item.evidence?.length);
+  const evidenceBody=refs.length?'<details class="sec"><summary>'+esc(evidence)+'</summary>'+refs.map(item=>'<div class="claim-context"><b>'+esc(cleanText(item.text))+'</b>'+ (item.manual_claim_edit?'<p class="hint">Texto corrigido; confira se as citações originais sustentam a correção.</p>':"")+'<div class="evidence-list">'+item.evidence.map(ref=>evidenceLink(ref)+'<span class="hint">“'+esc(ref.quote)+'”</span>').join("")+'</div></div>').join("")+'</details>':"";
+  const names=(a.speaker_ids||view.data?.speakers||[]).map(id=>personName(id,view.data));
+  el.innerHTML=warning+'<div class="overview-grid"><div class="overview-main">'+(sections.join("")||'<p class="muted">Nenhum conteúdo registrado.</p>')+evidenceBody+'</div><aside class="overview-side"><h3>'+esc(a.publication_status==="final"?reviewed:draft)+'</h3><dl><dt>'+esc(people)+'</dt><dd>'+esc(names.join(", ")||"—")+'</dd><dt>'+esc(duration)+'</dt><dd>'+esc(a.meta?.duracao||"—")+'</dd><dt>'+esc(language)+'</dt><dd>'+esc(LANG_SHORT[a.meta?.idioma]||a.meta?.idioma||"—")+'</dd><dt>'+esc(T.acoes)+'</dt><dd>'+esc(a.acoes?.length||0)+'</dd></dl></aside></div>';
+  el.scrollTop=0;
 }
 
 /* ------------------------------------------------------------------ ações da ata */
 const FILE_LABEL = {"transcript.json":"Transcrição estruturada (JSON)","ata.pdf":"Ata (PDF)","ata.docx":"Ata (Word)","ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
 let current = {id:null, hasAta:false};
-function dirtyReview() { reviewDirty = true; $("#editStatus").textContent = "Correções não salvas"; $("#finalizeBtn").disabled = true; }
+function dirtyReview() {
+  if(view.mode!=="hist")return;
+  reviewDirty=true;$("#editStatus").textContent="Alterações não salvas";$("#editStatus").classList.add("dirty");
+  $("#saveBtn").disabled=false;$("#finalizeBtn").disabled=true;
+}
 function setActions(id, files, hasAta, revision = null) {
   current = {id, hasAta};
   $("#ataActions").classList.toggle("hidden", !files.length);
@@ -877,41 +957,72 @@ function setActions(id, files, hasAta, revision = null) {
   const m = view.mode === "hist" ? view.data : null;
   $("#finalizeBtn").classList.toggle("hidden", !m?.ata || m.revision !== m.revisions?.[0]
     || m.ata.generation_status !== "complete" || m.transcript_partial || translationView || m.ata.publication_status === "final");
-  $("#regenBtn").classList.toggle("hidden", !hasAta || (view.data?.revisions?.[0] && revision !== view.data.revisions[0]));
+  $("#regenBtn").classList.toggle("hidden", !!(view.data?.revisions?.[0] && revision !== view.data.revisions[0]));
   $("#dlPop").innerHTML = ["ata.pdf","ata.docx","ata.md","ata.json","transcript.json","transcricao.txt","gravacao.wav"].filter(f => files.includes(f)).map(f =>
     `<a href="/api/files/${encodeURIComponent(id)}/${f}${revision ? "?revision=" + encodeURIComponent(revision) + (translationView && f.startsWith("ata.") ? "&translation=" + encodeURIComponent(translationView) : "") : ""}" download>${icon("i-down")}${FILE_LABEL[f]}<small>.${f.split(".").pop()}</small></a>`).join("");
+  $("#dlPop").insertAdjacentHTML("afterbegin", '<label class="export-option"><input type="checkbox" id="appendEvidence"> Incluir apêndice de evidências</label>');
   updateRegenLabel();
 }
 
-async function showTranslation(m, target) {
-  if (reviewDirty) return toast("Salve as correções antes de traduzir.", true);
-  if (target === m.ata.meta?.idioma) {
-    translationView = null; renderAta(m.ata); setActions(m.id,m.files,true,m.revision); return;
-  }
-  if (!confirm("Traduzir esta versão salva? A tradução será uma minuta separada.")) return;
-  try {
-    const r = await post("/api/meetings/" + encodeURIComponent(m.id) + "/translate",
-      {revision:m.revision,edit_token:m.edit_token,language:target});
-    if (view.data !== m) return;
-    translationView = target; renderAta(r.ata); setActions(m.id,m.files,true,m.revision);
-  } catch (e) { toast(e.message,true); }
+function renderTranslationStatus(m) {
+ const states=m.translation_status||{};
+ const label={canonical:"Original",ready:"Pronto",missing:"A preparar",queued:"Na fila",generating:"Traduzindo",failed:"Falhou"};
+ $("#translationStatus").innerHTML=Object.entries(states).map(([l,s])=>`<span class="${esc(s.state)}" title="${esc(s.reason||"")}">${esc(LANG_SHORT[l]||l)} · ${esc(label[s.state]||s.state)}</span>`).join("");
+ const missing=Object.values(states).some(s=>["missing","failed"].includes(s.state));
+ $("#prepareLanguages").classList.toggle("hidden",!m.ata||!missing);
+}
+$("#prepareLanguages").onclick=async ()=>{
+ const m=view.data;if(!m||reviewDirty)return toast("Salve as correções antes de preparar idiomas.",true);
+ try{Object.assign(m,await post("/api/meetings/"+encodeURIComponent(m.id)+"/prepare-languages",{revision:m.revision,edit_token:m.edit_token}));renderTranslationStatus(m);renderLangSeg()}catch(e){toast(e.message,true)}
+};
+async function refreshLanguages(m) {
+ if(view.data!==m||!m.revision)return;
+ try{
+   const data=await req("/api/meetings/"+encodeURIComponent(m.id)+"/translations?revision="+encodeURIComponent(m.revision));
+   if(view.data!==m)return;Object.assign(m,data);renderTranslationStatus(m);renderLangSeg();
+ }catch{}
+}
+setInterval(()=>{if(view.mode==="hist"&&view.data?.revision&&Object.values(view.data.translation_status||{}).some(s=>["queued","generating"].includes(s.state)))refreshLanguages(view.data)},2500);
+function showTranslation(m,target) {
+ if(reviewDirty)return toast("Salve as correções antes de trocar o idioma.",true);
+ const canonical=target===m.ata.meta?.idioma;
+ const ata=canonical?m.ata:m.translations?.[target];
+ if(!ata)return toast("Idioma ainda indisponível. Use Preparar idiomas.",true);
+ translationView=canonical?null:target;renderAta(ata);renderReadOnlyActions(ata);renderLangSeg();setActions(m.id,m.files,true,m.revision);
+ $("#claimInputs").classList.add("hidden");$("#ata").classList.remove("hidden");
+ $("#editClaims").classList.toggle("hidden",!canonical||m.revision!==m.revisions[0]);
+ $("#actionReadOnly").classList.toggle("hidden",canonical);$(".action-table-wrap").classList.toggle("hidden",!canonical);$("#emptyActions").classList.toggle("hidden",!canonical||!!m.ata.acoes?.length);
+ $("#addAction").disabled=!canonical||m.revision!==m.revisions[0];
+ $("#title").textContent=ata.titulo||m.ata.titulo||m.id;
+}
+function summaryReferences(refs){
+ const unique=[...new Map(refs.map(ref=>[ref.segment_id,ref])).values()];
+ if(unique.length<=3)return '<div class="evidence-list">'+unique.map(evidenceLink).join("")+'</div>';
+ return '<div class="evidence-list">'+unique.slice(0,2).map(evidenceLink).join("")+'<details><summary>Mais '+(unique.length-2)+' referências</summary><div class="evidence-list">'+unique.slice(2).map(evidenceLink).join("")+'</div></details></div>';
 }
 function evidenceLink(ref) {
-  return '<button type="button" class="evidence-link" data-evidence="' + esc(ref.segment_id) + '">' + esc(ref.segment_id) + '</button>';
+ const m=view.data;const times=m?.ata?.evidence_timestamps?.[ref.segment_id]; const ids=m?.ata?.evidence_source_segments?.[ref.segment_id]||[ref.segment_id];
+ const index=(m?.source_turns||[]).findIndex(t=>ids.includes(t.segment_id)||(t.source_segment_ids||[]).some(id=>ids.includes(id)));
+ const time=times?.[0]??m?.source_turns?.[index]?.start_seconds;
+ const label=Number.isFinite(time)?fmtDur(time):"Trecho "+(index>=0?index+1:"citado");
+ return '<button type="button" class="evidence-link" data-evidence="'+esc(ref.segment_id)+'">'+esc(label)+'</button>';
 }
-$("#ata").addEventListener("click", e => {
-  const b=e.target.closest("[data-evidence]"); if(!b) return;
-  const m=view.data; if(!m) return;
-  const ids=m.ata?.evidence_source_segments?.[b.dataset.evidence] || [b.dataset.evidence];
-  const turns=m.source_turns || [];
-  const index=turns.findIndex(t => ids.includes(t.segment_id) || (t.source_segment_ids || []).some(id => ids.includes(id)));
-  const lines=[...$("#tr").querySelectorAll(".ln")];
-  if(index < 0 || turns.length !== lines.length) return toast("Consulte o ID na transcrição estruturada.",true);
-  const row=lines[index]; row.hidden=false; row.tabIndex=-1; row.focus(); row.scrollIntoView({block:"center"});
+$("#reviewForm").addEventListener("click",e=>{
+ const b=e.target.closest("[data-evidence]");if(!b)return;const m=view.data;if(!m)return;
+ const ids=m.ata?.evidence_source_segments?.[b.dataset.evidence]||[b.dataset.evidence];
+ const turns=m.source_turns||[];const index=turns.findIndex(t=>ids.includes(t.segment_id)||(t.source_segment_ids||[]).some(id=>ids.includes(id)));
+ const lines=[...$("#tr").querySelectorAll(".ln")];if(index<0||turns.length!==lines.length)return toast("Referência disponível no documento estruturado.",true);
+ selectTab("transcript");$("#trFilter").value="";$("#speakerFilter").value="";["pt","en","zh","other"].forEach(l=>langOn.add(l));buildLangFilter(m.lines);lines.forEach(applyFilter);updateCount();
+ const row=lines[index];row.tabIndex=-1;row.focus();row.scrollIntoView({block:"center"});
 });
-
 function updateRegenLabel() { $("#regenTxt").textContent = "Regerar em " + (LANG_SHORT[lang] || lang || "") }
-$("#dlBtn").addEventListener("click", e => { e.stopPropagation(); $("#dlPop").classList.toggle("hidden") });
+$("#dlBtn").addEventListener("click", e => { e.stopPropagation(); if(reviewDirty)return toast("Salve as correções antes de exportar.",true); $("#dlPop").classList.toggle("hidden") });
+$("#dlPop").addEventListener("click", e=>{
+ e.stopPropagation();const link=e.target.closest("a");
+ if(link && $("#appendEvidence")?.checked && /ata\.(pdf|docx)/.test(link.href)) { const url=new URL(link.href);url.searchParams.set("evidence_appendix","true");link.href=url; }
+ else if(link){const url=new URL(link.href);url.searchParams.delete("evidence_appendix");link.href=url;}
+ if(link)$("#dlPop").classList.add("hidden");
+});
 document.addEventListener("click", () => $("#dlPop").classList.add("hidden"));
 $("#copyBtn").addEventListener("click", async () => {
   if (translationView) return toast("Use a exportação Markdown para a tradução.");
@@ -932,106 +1043,173 @@ $("#finalizeBtn").onclick = async () => {
 async function regen() {
   const m = view.mode === "hist" ? view.data : null;
   if (!m) return;
-  const edited = Object.keys(m.manual_actions || {}).length > 0;
+  if(reviewDirty)return toast("Salve as correções antes de regerar.",true);
+  const edited = !!(Object.keys(m.manual_actions||{}).length || Object.keys(m.manual_claims||{}).length || m.manual_added?.length || m.manual_removed?.length || m.manual_confirmed?.length);
   if (!confirm(edited
     ? "Gerar outra versão? As correções continuarão disponíveis na versão anterior."
     : "Gerar outra versão desta ata? A versão anterior será preservada.")) return;
   try {
-    await post("/api/jobs/regen", {id: m.id, lang, content_kind: $("#contentKind").value,
+    await post("/api/jobs/regen", {id: m.id, lang:m.ata?.meta?.idioma||lang, content_kind: $("#contentKind").value,
       revision: m.revision, edit_token: m.edit_token, acknowledge_edits: edited});
-    showLive();
+    $("#processingDialog").close(); showLive();
   } catch (e) { toast(e.message, true) }
 }
 $("#regenBtn").addEventListener("click", regen);
 
-function renderReview(m) {
-  const editable = !m.revision || m.revisions[0] === m.revision;
-  reviewDirty = false; $("#editStatus").textContent = "Correções salvas"; $("#finalizeBtn").disabled = false;
-  $("#reviewPanel").classList.toggle("hidden", !m.speakers.length && !m.ata?.acoes?.length && !m.revisions.length);
-  $("#revisionSel").replaceChildren(...m.revisions.map((revision, idx) =>
-    new Option((idx === 0 ? "Atual" : "Anterior") + " · " + revision.slice(0, 8), revision, false, revision === m.revision)));
-  $("#revisionSel").disabled = m.revisions.length < 2;
-  function field(labelText, value, max, dataKey, dataValue) {
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    label.textContent = labelText + " ";
-    input.value = value || "";
-    input.maxLength = max;
-    input.dataset[dataKey] = dataValue;
-    label.append(input);
-    return label;
-  }
-  $("#speakerInputs").replaceChildren(...m.speakers.map(id =>
-    field(id, m.speaker_names[id], 100, "speaker", id)));
-  $("#actionInputs").replaceChildren(...(m.original_actions || []).map((original, idx) => {
-    const action = {...original,...(m.manual_actions?.[idx] || {})};
-    const group = document.createElement("fieldset");
-    group.dataset.action = idx;
-    const legend = document.createElement("legend");
-    legend.textContent = "Ação " + (idx + 1);
-    if (action.manual_fields?.length) legend.textContent += " · campos editados: " + action.manual_fields.join(", ");
-    group.append(legend, ...[
-      ["tarefa", "Descrição", 2000], ["responsavel", "Responsável", 200], ["prazo", "Prazo", 200]
-    ].map(([key, label, max]) => field(label, action[key], max, "field", key)));
-    for (const [key,label,checked] of [["remove","Remover",m.manual_removed?.includes(idx)],["confirm","Confirmar",m.manual_confirmed?.includes(idx)]]) {
-      const control=document.createElement("input"); control.type="checkbox"; control.dataset[key]="1"; control.checked=!!checked;
-      const wrapper=document.createElement("label"); wrapper.append(control,label); group.append(wrapper);
-    }
-    return group;
-  }));
-  for (const action of m.manual_added || []) addManualAction(action);
-  $("#addAction").disabled = !m.revision;
-
-  $("#reviewForm").classList.toggle("hidden", !editable);
-  $("#restoreRevision").classList.toggle("hidden", editable);
+function renderReadOnlyActions(ata) {
+ const actions=ata?.acoes||[];
+ $("#actionReadOnly").innerHTML=actions.length?'<table class="actions"><thead><tr><th>Ação</th><th>Responsável</th><th>Prazo</th><th>Situação</th><th>Evidência</th></tr></thead><tbody>'+actions.map(x=>'<tr><td>'+esc(x.tarefa)+'</td><td>'+esc(x.responsavel||"—")+'</td><td>'+esc(x.prazo||"—")+'</td><td>'+(x.manual_review_confirmed?"Confirmada":"A revisar")+'</td><td>'+(x.evidence||[]).map(evidenceLink).join(" ")+'</td></tr>').join("")+'</tbody></table>':'<p class="muted">Nenhuma ação registrada.</p>';
 }
-function addManualAction(action={}) {
-  const box=document.createElement("fieldset"); box.dataset.added="1";
-  for(const [key,label] of [["tarefa","Ação manual"],["responsavel","Responsável"],["prazo","Prazo"],["source_ids","IDs da transcrição (separados por vírgula)"]]) {
-    const field=document.createElement("label"), input=document.createElement("input"); field.textContent=label;
-    input.dataset.manualField=key; input.value=key==="source_ids" ? (action[key] || []).join(",") : action[key] || ""; field.append(input); box.append(field);
-  }
-  const remove=document.createElement("button"); remove.type="button"; remove.textContent="Remover"; remove.onclick=()=>{box.remove();dirtyReview()}; box.append(remove);
-  $("#actionInputs").append(box);
+function editField(key,value,max,manual=false,owner=false) {
+ const field=document.createElement(key==="tarefa"?"textarea":"input");
+ field.maxLength=max;field.value=value||"";field.dataset[manual?"manualField":"field"]=key;
+ field.setAttribute("aria-label",{tarefa:"Ação",responsavel:"Responsável",prazo:"Prazo"}[key]||key);
+ if(owner&&view.data?.speakers?.includes(value)) {
+   field.dataset.ownerId=value;field.value=personName(value);field.dataset.ownerLabel=field.value;
+ }
+ field.placeholder=key==="responsavel"?"Não definido":key==="prazo"?"Sem prazo":"Descreva a ação";
+ return field;
 }
-$("#addAction").onclick=()=>{addManualAction();dirtyReview()};
-$("#reviewForm").addEventListener("input",dirtyReview);
-$("#restoreRevision").onclick = async () => {
-  const m = view.data;
-  if (!confirm("Restaurar esta ata como atual? Todas as versões e correções serão mantidas.")) return;
-  try {
-    await post("/api/meetings/" + encodeURIComponent(m.id) + "/restore",
-      {revision:m.revision, current:m.revisions[0], edit_token:m.edit_token});
-    await openHist(m.id);
-  } catch (e) { toast(e.message, true) }
+function actionRow(action,index,manual=false) {
+ const m=view.data, row=document.createElement("tr");
+ if(manual)row.dataset.added="1";else row.dataset.action=index;
+ const add=(node)=>{const td=document.createElement("td");td.append(node);row.append(td);return td};
+ add(editField("tarefa",action.tarefa,2000,manual));add(editField("responsavel",action.responsavel,200,manual,true));add(editField("prazo",action.prazo,200,manual));
+ const status=document.createElement("select");status.setAttribute("aria-label","Situação da ação");
+ status.append(new Option("A revisar","false"),new Option("Confirmada","true"));
+ status.value=String(manual?!!action.confirmed:!!m.manual_confirmed?.includes(index));status.dataset.confirm="1";add(status);
+ const citations=document.createElement("div");citations.className="action-evidence";
+ if(manual){
+   const hidden=document.createElement("input");hidden.type="hidden";hidden.dataset.manualField="source_ids";hidden.value=JSON.stringify(action.source_ids||[]);
+   const choose=document.createElement("button");choose.type="button";choose.className="btn sm";choose.textContent=(action.source_ids||[]).length?"Editar trechos":"Selecionar";
+   choose.onclick=()=>openEvidencePicker(hidden,choose);
+   citations.append(choose,hidden);
+ } else {
+   const displayed=(m.ata?.acoes||[]).find(x=>x.source_action_index===index)||m.ata?.acoes?.[index]||action;
+   citations.innerHTML=(displayed.evidence||[]).map(evidenceLink).join(" ")||'<span class="action-citation">Sem referência</span>';
+ }
+ add(citations);
+ const remove=document.createElement("button");remove.type="button";remove.className="remove-action";remove.title="Remover ação";remove.textContent="×";
+ const flag=document.createElement("input");flag.type="checkbox";flag.hidden=true;flag.dataset.remove="1";flag.checked=!manual&&!!m.manual_removed?.includes(index);
+ function showRemoved(){row.classList.toggle("removed",flag.checked);remove.textContent=flag.checked?"↶":"×";remove.title=flag.checked?"Restaurar ação":"Remover ação";}
+ showRemoved();remove.onclick=()=>{if(manual){row.remove()}else{flag.checked=!flag.checked;showRemoved()}dirtyReview();updateActionCount()};const cell=add(remove);cell.append(flag);
+ return row;
+}
+function openEvidencePicker(hidden,button){
+ evidenceTarget={hidden,button};const selected=JSON.parse(hidden.value||"[]");const options=$("#evidenceOptions");options.replaceChildren();$("#evidenceSearch").value="";
+ for(const turn of view.data?.source_turns||[]){
+   const ids=(turn.source_segment_ids||[turn.segment_id]).filter(Boolean);if(!ids.length)continue;
+   const label=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.value=JSON.stringify(ids);check.checked=ids.some(id=>selected.includes(id));
+   const item=document.createElement("span");
+   const time=Number.isFinite(turn.start_seconds)?fmtDur(turn.start_seconds):"—";
+   item.textContent=time+" · "+personName(turn.speaker_id)+" — "+String(turn.text||"");label.append(check,item);options.append(label);
+ }
+ if(!options.children.length)options.textContent="Nenhuma referência temporal disponível.";
+ $("#evidenceDialog").showModal();
+}
+$("#closeEvidence").onclick=()=>$("#evidenceDialog").close();
+$("#evidenceSearch").oninput=()=>{const term=$("#evidenceSearch").value.toLowerCase();for(const label of $("#evidenceOptions").querySelectorAll("label"))label.classList.toggle("hidden",!label.textContent.toLowerCase().includes(term))};
+$("#applyEvidence").onclick=()=>{
+ if(!evidenceTarget)return;
+ const ids=[...new Set([...$("#evidenceOptions").querySelectorAll("input:checked")].flatMap(input=>JSON.parse(input.value)))];
+ evidenceTarget.hidden.value=JSON.stringify(ids);evidenceTarget.button.textContent=ids.length?"Editar trechos":"Selecionar";dirtyReview();$("#evidenceDialog").close();
 };
-$("#revisionSel").addEventListener("change", () => openHist(view.id, $("#revisionSel").value));
-$("#reviewForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  const m = view.data;
-  const names = Object.fromEntries([...document.querySelectorAll("[data-speaker]")]
-    .map(input => [input.dataset.speaker, input.value]));
-  if (Object.keys(m.speaker_names).some(id => !names[id]?.trim())
-      && !confirm("Remover os nomes apagados e restaurar os identificadores padrão?")) return;
-  const actions = {}, removed=[], confirmed=[];
-  for (const box of document.querySelectorAll("[data-action]")) {
-    const index = box.dataset.action;
-    if(box.querySelector("[data-remove]")?.checked) removed.push(Number(index));
-    if(box.querySelector("[data-confirm]")?.checked) confirmed.push(Number(index));
-    const fields = Object.fromEntries([...box.querySelectorAll("[data-field]")]
-      .map(input => [input.dataset.field, input.value]));
-    const changed = Object.fromEntries(Object.entries(fields)
-      .filter(([key, value]) => value !== ((m.original_actions[index] || {})[key] || "")));
-    if (Object.keys(changed).length) actions[index] = {...actions[index], ...changed};
-  }
-  const additions=[...document.querySelectorAll("[data-added]")].map(box=>Object.fromEntries([...box.querySelectorAll("[data-manual-field]")].map(input=>[input.dataset.manualField,input.dataset.manualField==="source_ids"?input.value.split(",").map(v=>v.trim()).filter(Boolean):input.value])));
-  try {
-    await post("/api/meetings/" + encodeURIComponent(m.id) + "/edits",
-      {revision:m.revision, edit_token:m.edit_token, names, actions, additions, removed, confirmed});
-    reviewDirty=false; await openHist(m.id);
-  } catch (e) { toast(e.message, true) }
+function updateActionCount(){
+ const count=[...$("#actionInputs").children].filter(row=>!row.classList.contains("removed")).length;
+ $("#actionCount").textContent=count;$("#emptyActions").classList.toggle("hidden",count>0);
+}
+function addManualAction(action={}){$("#actionInputs").append(actionRow(action,null,true));updateActionCount()}
+function renderReview(m) {
+ const editable=!m.revision||m.revisions[0]===m.revision;
+ reviewDirty=false;$("#editStatus").textContent="Alterações salvas";$("#editStatus").classList.remove("dirty");$("#saveBtn").disabled=true;$("#finalizeBtn").disabled=false;
+ $("#reviewPanel").classList.toggle("hidden",!m.speakers.length&&!m.ata&&!m.revisions.length);
+ $("#revisionSel").replaceChildren(...m.revisions.map((revision,idx)=>new Option(idx===0?"Atual":"Anterior "+idx,revision,false,revision===m.revision)));
+ $("#revisionSel").disabled=m.revisions.length<2;$("#restoreRevision").classList.toggle("hidden",editable);
+ const rows=m.source_turns||[];$("#participantCount").textContent=m.speakers.length;
+ $("#speakerFilter").replaceChildren(new Option("Todos os participantes",""),...m.speakers.map(id=>new Option(personName(id,m),id)));
+ $("#speakerInputs").replaceChildren(...m.speakers.map((id,index)=>{
+   const card=document.createElement("article");card.className="participant-card";
+   const name=personName(id,m);const avatarBox=document.createElement("div");avatarBox.innerHTML=personAvatar(id,name);
+   const description=document.createElement("div");description.innerHTML='<strong>'+esc(name)+'</strong><small>'+esc(m.speaker_names[id]?"Identificação confirmada pelo usuário":"Sem nome identificado")+'</small>';
+   const input=document.createElement("input");input.dataset.speaker=id;input.value=m.speaker_names[id]||"";input.placeholder="Speaker "+(index+1);input.maxLength=100;input.disabled=!editable;
+   const label=document.createElement("label");label.textContent="Nome de exibição";label.append(input);
+   const button=document.createElement("button");button.type="button";button.className="btn sm";button.textContent="▶ Ouvir trecho";
+   const sample=rows.find(t=>t.speaker_id===id&&t.speaker_state==="assigned"&&Number.isFinite(t.start_seconds)&&Number.isFinite(t.end_seconds));
+   button.disabled=!sample||!(m.playback_available||m.files.includes("gravacao.wav"));button.title=button.disabled?"Áudio ou trecho representativo indisponível":"Ouvir fala atribuída";
+   button.onclick=()=>playSample(m,sample);card.append(avatarBox,description,label,button);return card;
+ }));
+ if(!m.speakers.length){$("#speakerInputs").innerHTML='<p class="muted">Nenhum falante identificado na transcrição.</p>'}
+ $("#actionInputs").replaceChildren(...(m.original_actions||[]).map((original,index)=>actionRow({...original,...m.manual_actions?.[index]},index)));
+ for(const item of m.manual_added||[])addManualAction(item);
+ updateActionCount();renderReadOnlyActions(m.ata);
+ $("#actionReadOnly").classList.add("hidden");$(".action-table-wrap").classList.remove("hidden");
+ $("#addAction").disabled=!editable||!m.revision;
+ $("#sampleAudio").pause();$("#sampleAudio").classList.add("hidden");
+ const claims=m.original_claims||m.ata?.structured_items||[];const changes=m.manual_claims||{};
+ const panel=$("#claimInputs");panel.replaceChildren();
+ function claimField(key,title,value,refs,category){
+   const box=document.createElement("div");box.className="claim-context";
+   const label=document.createElement("label");label.textContent=title;
+   const field=document.createElement("textarea");field.dataset.claim=key;field.value=changes[key]??value??"";field.maxLength=8000;field.rows=title==="Resumo executivo"||title==="Resumo"?5:3;field.setAttribute("aria-label",title);
+   label.append(field);box.append(label);
+   const note=document.createElement("div");note.className="evidence-list";note.innerHTML=(refs||[]).map(evidenceLink).join(" ")||'<span class="hint">Sem referência estruturada.</span>';box.append(note);panel.append(box);
+ }
+ if(m.ata){
+   claimField("title","Título",m.original_title??m.ata.titulo,[]);
+   if(!claims.some(x=>x.category==="summary"))claimField("summary","Resumo",m.original_summary??m.ata.resumo,[]);
+   const categories={summary:"Resumo executivo",fact:"Fato",topic:"Tópico",decision:"Decisão",proposal:"Proposta",risk:"Risco",question:"Pendência",next_step:"Próximo passo"};
+   claims.forEach((item,index)=>{if(item.category!=="action")claimField(String(index),categories[item.category]||item.category,item.text,item.evidence,item.category)});
+ }
+ $("#editClaims").classList.toggle("hidden",!editable||!m.ata);$("#editClaims").textContent="Editar conteúdo";panel.classList.add("hidden");$("#ata").classList.remove("hidden");
+ for(const control of document.querySelectorAll("#reviewForm input, #reviewForm textarea, #reviewForm select, #actionInputs button")){
+   if(control.id=== "trFilter" || control.id==="speakerFilter" || control.classList.contains("evidence-link"))continue;
+   if(!editable)control.disabled=true;
+ }
+}
+function playSample(m,turn) {
+ const audio=$("#sampleAudio");audio.classList.remove("hidden");sampleEnd=Math.min(turn.end_seconds,turn.start_seconds+20);
+ const src="/api/meetings/"+encodeURIComponent(m.id)+"/audio";
+ const seek=()=>{audio.currentTime=turn.start_seconds;audio.play().catch(()=>toast("Não foi possível reproduzir o áudio.",true));};
+ if(audio.getAttribute("src")===src&&audio.readyState>=1)seek();
+ else{audio.preload="metadata";audio.onloadedmetadata=seek;audio.src=src;audio.load();}
+}
+$("#sampleAudio").addEventListener("timeupdate",()=>{if(sampleEnd!==null&&$("#sampleAudio").currentTime>=sampleEnd){$("#sampleAudio").pause();sampleEnd=null}});
+$("#editClaims").onclick=()=>{const editing=$("#claimInputs").classList.toggle("hidden");$("#ata").classList.toggle("hidden",!editing);$("#editClaims").textContent=editing?"Editar conteúdo":"Voltar à visão geral"};
+$("#addAction").onclick=()=>{addManualAction();dirtyReview();$("#actionInputs").lastElementChild?.querySelector("textarea")?.focus()};
+$("#reviewForm").addEventListener("input",e=>{if(e.target.matches("[data-speaker],[data-field],[data-manual-field],[data-confirm],[data-claim]"))dirtyReview()});
+$("#restoreRevision").onclick=async()=>{
+ const m=view.data;if(reviewDirty)return toast("Salve as correções antes de restaurar.",true);
+ if(!confirm("Restaurar esta ata como atual? Todas as versões e correções serão mantidas."))return;
+ try{await post("/api/meetings/"+encodeURIComponent(m.id)+"/restore",{revision:m.revision,current:m.revisions[0],edit_token:m.edit_token});await openHist(m.id)}catch(e){toast(e.message,true)}
+};
+$("#revisionSel").addEventListener("change",async()=>{const old=view.data?.revision;await openHist(view.id,$("#revisionSel").value);if(view.data?.revision===old)$("#revisionSel").value=old});
+function fieldValue(field){return field.dataset.ownerId&&field.value===field.dataset.ownerLabel?field.dataset.ownerId:field.value}
+$("#reviewForm").addEventListener("submit",async event=>{
+ event.preventDefault();const m=view.data;if(!m||!reviewDirty)return;
+ const names=Object.fromEntries([...document.querySelectorAll("input[data-speaker]")].map(input=>[input.dataset.speaker,input.value]));
+ if(Object.keys(m.speaker_names).some(id=>!names[id]?.trim())&&!confirm("Remover os nomes apagados?"))return;
+ const actions={},removed=[],confirmed=[];
+ for(const box of document.querySelectorAll("[data-action]")){
+   const index=box.dataset.action;
+   if(box.querySelector("[data-remove]")?.checked)removed.push(Number(index));
+   if(box.querySelector("[data-confirm]")?.value==="true")confirmed.push(Number(index));
+   const fields=Object.fromEntries([...box.querySelectorAll("[data-field]")].map(input=>[input.dataset.field,fieldValue(input)]));
+   const changed=Object.fromEntries(Object.entries(fields).filter(([key,value])=>value!==((m.original_actions[index]||{})[key]||"")));
+   if(Object.keys(changed).length)actions[index]=changed;
+ }
+ const additions=[...document.querySelectorAll("[data-added]")].map(box=>{
+   const item={};for(const input of box.querySelectorAll("[data-manual-field]")){const key=input.dataset.manualField;
+    item[key]=key==="source_ids"?JSON.parse(input.value||"[]"):fieldValue(input)}
+   item.confirmed=box.querySelector("[data-confirm]").value==="true";return item;
+ });
+ const claims={};
+ for(const field of document.querySelectorAll("[data-claim]")){
+   const key=field.dataset.claim,orig=key==="title"?m.original_title??m.ata?.titulo:key==="summary"?m.original_summary??m.ata?.resumo:(m.original_claims||m.ata?.structured_items||[])[Number(key)]?.text;
+   if(field.value.trim()!==(orig||"").trim())claims[key]=field.value;
+ }
+ $("#saveBtn").disabled=true;
+ try{await post("/api/meetings/"+encodeURIComponent(m.id)+"/edits",{revision:m.revision,edit_token:m.edit_token,names,actions,additions,removed,confirmed,claims});reviewDirty=false;await openHist(m.id,m.revision,currentTab);toast("Correções salvas.")}catch(e){$("#saveBtn").disabled=false;toast(e.message,true)}
 });
-
 async function loadRecovery() {
   let items;
   try { items = await req("/api/recovery") } catch { return }

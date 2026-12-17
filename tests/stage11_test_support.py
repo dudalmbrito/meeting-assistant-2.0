@@ -15,6 +15,7 @@ def isolated_web(test, folder=None):
         web = importlib.import_module("web")
         bus = web.Bus()
         runner = web.Runner(web.cfg, bus)
+        runner.auto_translate = False
     test.enterContext(patch.object(web, "runner", runner))
     test.enterContext(patch.object(web, "bus", bus))
     test.addCleanup(runner.shutdown)

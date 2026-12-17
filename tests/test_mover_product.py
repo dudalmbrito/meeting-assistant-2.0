@@ -352,7 +352,9 @@ class AuditTests(unittest.TestCase):
             files.update_edits(
                 first, changed["token"], {}, {"0": {"prazo": "tomorrow"}}
             )
-            self.assertEqual(files.display(first)["acoes"][0]["responsavel"], "S01")
+            self.assertEqual(
+                files.display(first)["acoes"][0]["responsavel"], "Speaker 1"
+            )
 
     def test_language_preference_survives_periodic_status_refresh(self):
         import shutil

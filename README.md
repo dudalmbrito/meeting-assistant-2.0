@@ -54,11 +54,11 @@ Automático utiliza W04. Português, English e 简体中文 ativam o perfil de
 decodificação explícita M02 para áudio monolíngue; fala mista pode perder
 qualidade. As lacunas de texto e de tempo são indicadas separadamente.
 
-A troca do idioma da ata traduz a versão salva, sem refazer a extração.
-Traduções são minutas distintas e o cache depende da revisão e das correções.
-Revise a fidelidade semântica e os nomes antes de distribuir. PDF utiliza o
-Chrome ou Edge local (configurável por MOVER_PDF_BROWSER); DOCX não requer Word.
+A ata original aparece primeiro. Os outros dois idiomas são preparados em segundo plano usando os achados da versão salva. A troca de idioma usa o cache e não executa inferência. Use Preparar idiomas para atas antigas. Correções salvas invalidam o cache e agendam a atualização.
+Revise a fidelidade semântica e os nomes antes de distribuir. PDF utiliza o navegador Chromium local (configurável por MOVER_PDF_BROWSER); DOCX não requer Word. O menu Exportar possui um apêndice opcional de evidências.
 Markdown e JSON continuam disponíveis. Nenhum exportador solicita inferência.
 
 A extração sequencial é limitada a 16 janelas; a duração suportada depende
 da densidade de tokens. Não há capacidade fixa garantida em minutos.
+
+A interface organiza a revisão em visão geral, transcrição, participantes e plano de ação. Correções manuais do resumo, achados e ações preservam os resultados originais.

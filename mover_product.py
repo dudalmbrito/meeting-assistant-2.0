@@ -122,8 +122,7 @@ def meeting_id(stem):
     return f"{stem or 'meeting'}_{uuid.uuid4().hex}"
 
 
-def turn_lines(rows, names=None, *, merge=True):
-    names = names or {}
+def turn_groups(rows, *, merge=True):
     groups = []
     for row in rows:
         start, end = row.get("start_seconds"), row.get("end_seconds")
@@ -163,10 +162,53 @@ def turn_lines(rows, names=None, *, merge=True):
             separator = "" if contiguous else " "
             groups[-1][2] = end
             groups[-1][3] += separator + text
+            groups[-1][4].extend(
+                row.get("source_segment_ids") or [row.get("segment_id")]
+            )
         else:
-            groups.append([key, start, end, text])
+            groups.append(
+                [
+                    key,
+                    start,
+                    end,
+                    text,
+                    list(row.get("source_segment_ids") or [row.get("segment_id")]),
+                    row.get("segment_id"),
+                ]
+            )
+    return [
+        {
+            "speaker_id": speaker,
+            "speaker_state": state,
+            "language_code": language,
+            "start_seconds": start,
+            "end_seconds": end,
+            "text": text,
+            "segment_id": group_id or ids[0],
+            "source_segment_ids": list(dict.fromkeys(ids)),
+        }
+        for (speaker, state, language), start, end, text, ids, group_id in groups
+    ]
+
+
+def participant_labels(rows, names):
+    speakers = sorted({row["speaker_id"] for row in rows if row.get("speaker_id")})
+    return {
+        speaker: names.get(speaker) or f"Speaker {index}"
+        for index, speaker in enumerate(speakers, 1)
+    }
+
+
+def turn_lines(rows, names=None, *, merge=True):
+    names = names or {}
     lines = []
-    for (speaker, state, language), start, end, text in groups:
+    for row in turn_groups(rows, merge=merge):
+        speaker, state, language = (
+            row["speaker_id"],
+            row["speaker_state"],
+            row["language_code"],
+        )
+        start, text = row["start_seconds"], row["text"]
         seconds = max(0, int(start)) if start is not None else None
         clock = (
             f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
@@ -328,6 +370,7 @@ class MeetingFiles:
         additions=None,
         removed=None,
         confirmed=None,
+        claims=None,
     ):
         old = self.edits()
         if revision != self.version() or token != old["token"]:
@@ -389,6 +432,7 @@ class MeetingFiles:
                 "responsavel",
                 "prazo",
                 "source_ids",
+                "confirmed",
             }:
                 raise ValueError("Ação manual inválida.")
             fields = {
@@ -402,9 +446,48 @@ class MeetingFiles:
                 or any(ref not in source_rows for ref in refs)
             ):
                 raise ValueError("Ação manual ou evidência inválida.")
-            new_actions.append({**fields, "source_ids": list(dict.fromkeys(refs))})
+            if type(item.get("confirmed", False)) is not bool:
+                raise ValueError("Estado de ação inválido.")
+            new_actions.append(
+                {
+                    **fields,
+                    "source_ids": list(dict.fromkeys(refs)),
+                    "confirmed": item.get("confirmed", False),
+                }
+            )
         if any(type(i) is not int or not 0 <= i < count for i in removed + confirmed):
             raise ValueError("Índice de ação inválido.")
+        original = self.original(revision) or {}
+        existing_claims = old.get("claims", {}).get(revision, {})
+        claims = existing_claims if claims is None else claims
+        if not isinstance(claims, dict):
+            raise ValueError("Correções de conteúdo inválidas.")
+        clean_claims = {}
+        for key, value in claims.items():
+            if key == "summary":
+                if any(
+                    item.get("category") == "summary"
+                    for item in original.get("structured_items", [])
+                ):
+                    raise ValueError("Edite o resumo na afirmação correspondente.")
+                previous = original.get("resumo") or ""
+            elif key == "title":
+                previous = original.get("titulo") or ""
+            elif isinstance(key, str) and re.fullmatch(r"0|[1-9]\d{0,5}", key):
+                index = int(key)
+                items = original.get("structured_items", [])
+                if index >= len(items) or items[index].get("category") == "action":
+                    raise ValueError("Afirmação inválida.")
+                previous = items[index]["text"]
+            else:
+                raise ValueError("Afirmação inválida.")
+            if not isinstance(value, str):
+                raise ValueError("Correção de conteúdo inválida.")
+            value = valid_text(" ".join(value.split()), 8000)
+            if not value:
+                raise ValueError("Descreva o conteúdo corrigido.")
+            if value != previous:
+                clean_claims[key] = value
         normalized_names = {key: valid_text(value, 100) for key, value in names.items()}
         by_version = old["actions"]
         if revision:
@@ -420,6 +503,9 @@ class MeetingFiles:
             if revision
             else {},
             "confirmed": {**old.get("confirmed", {}), revision: confirmed}
+            if revision
+            else {},
+            "claims": {**old.get("claims", {}), revision: clean_claims}
             if revision
             else {},
             "token": uuid.uuid4().hex,
@@ -487,6 +573,52 @@ class MeetingFiles:
             output["human_review"] = receipt
         names = edits["names"]
         rows = {row["segment_id"]: row for row in self.rows()}
+        labels = participant_labels(rows.values(), names)
+        claims = edits.get("claims", {}).get(revision, {})
+        if "title" in claims:
+            output["titulo"] = claims["title"]
+        if "summary" in claims:
+            output["resumo"] = claims["summary"]
+        category_fields = {
+            "fact": "fatos",
+            "risk": "riscos",
+            "decision": "decisoes",
+            "proposal": "propostas",
+            "next_step": "proximos_passos",
+            "question": "pendencias",
+        }
+        original_items = original.get("structured_items", [])
+        for index, item in enumerate(output.get("structured_items", [])):
+            corrected = claims.get(str(index))
+            if corrected is None:
+                continue
+            previous = item["text"]
+            category = item["category"]
+            item["text"] = corrected
+            item["manual_claim_edit"] = True
+            ordinal = sum(
+                other["category"] == category for other in original_items[:index]
+            )
+            field = category_fields.get(category)
+            if category == "topic":
+                topics = output.get("topicos", [])
+                if ordinal < len(topics) and topics[ordinal].get("titulo") == previous:
+                    topics[ordinal]["titulo"] = corrected
+            elif field:
+                values = output.get(field, [])
+                if ordinal < len(values) and values[ordinal] == previous:
+                    values[ordinal] = corrected
+        if any(
+            str(i) in claims and item["category"] == "summary"
+            for i, item in enumerate(original_items)
+        ):
+            output["resumo"] = "\n".join(
+                item["text"]
+                for item in output["structured_items"]
+                if item["category"] == "summary"
+            )
+        if claims:
+            output["manual_claim_edits"] = sorted(claims)
         actions = [
             item
             for item in output.get("structured_items", [])
@@ -524,8 +656,8 @@ class MeetingFiles:
             action.update(fields)
             action["source_action_index"] = index
             owner_id = action.get("responsavel")
-            if owner_id in names:
-                action["responsavel"] = names[owner_id]
+            if owner_id in labels:
+                action["responsavel"] = labels[owner_id]
                 action["original_owner_id"] = owner_id
             if fields:
                 action["manual_fields"] = sorted(fields)
@@ -536,9 +668,9 @@ class MeetingFiles:
                     ("tarefa", "text"),
                     ("prazo", "deadline"),
                 ):
-                    if key in fields or (key == "responsavel" and owner_id in names):
+                    if key in fields or (key == "responsavel" and owner_id in labels):
                         source[attr] = action[key]
-                if owner_id in names:
+                if owner_id in labels:
                     source["original_owner_id"] = owner_id
                 if fields:
                     source["manual_fields"] = sorted(fields)
@@ -560,12 +692,26 @@ class MeetingFiles:
             item for index, item in enumerate(displayed) if index not in removed
         ]
         for item in edits.get("added", {}).get(revision, []):
+            for ref in item["source_ids"]:
+                if ref in rows:
+                    output.setdefault("evidence_timestamps", {})[ref] = [
+                        rows[ref].get("start_seconds"),
+                        rows[ref].get("end_seconds"),
+                    ]
+                    output.setdefault("evidence_source_segments", {})[ref] = [ref]
             refs = [
                 {"segment_id": ref, "quote": rows[ref]["text"]}
                 for ref in item["source_ids"]
                 if ref in rows
             ]
-            displayed.append({**item, "evidence": refs, "manual_added": True})
+            displayed.append(
+                {
+                    **item,
+                    "evidence": refs,
+                    "manual_added": True,
+                    "manual_review_confirmed": item.get("confirmed", False),
+                }
+            )
             output.setdefault("structured_items", []).append(
                 {
                     "category": "action",
@@ -574,6 +720,7 @@ class MeetingFiles:
                     "deadline": item["prazo"],
                     "evidence": refs,
                     "manual_added": True,
+                    "manual_review_confirmed": item.get("confirmed", False),
                 }
             )
         ledger = output.get("extraction_ledger")
@@ -590,7 +737,7 @@ class MeetingFiles:
             ]
 
         def project(value):
-            return display_speaker_ids(value, names)
+            return display_speaker_ids(value, labels)
 
         for key in ("titulo", "resumo"):
             if key in output:
@@ -615,6 +762,7 @@ class MeetingFiles:
             action["tarefa"] = project(action.get("tarefa"))
         output.update(
             speaker_names=names,
+            speaker_labels=labels,
             speaker_ids=sorted(
                 {row["speaker_id"] for row in rows.values() if row.get("speaker_id")}
             ),

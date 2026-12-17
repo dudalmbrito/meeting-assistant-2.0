@@ -16,6 +16,7 @@ import shutil
 import time
 import wave
 import re
+from urllib.parse import quote
 import threading
 import tempfile
 from pathlib import Path
@@ -44,6 +45,8 @@ from mover_product import (
     read_json,
     storage_warning,
     turn_lines,
+    turn_groups,
+    participant_labels,
     write_json,
 )
 
@@ -264,6 +267,9 @@ class Runner:
         self.rec = None
         self.cancel = threading.Event()
         self.worker_thread = None
+        self.translation_job = None
+        self.translation_pending = {}
+        self.auto_translate = True
 
     # ---- infra
     def reserve(self):
@@ -315,6 +321,150 @@ class Runner:
         try:
             self.worker_thread.start()
         except BaseException:
+            self.release()
+            raise
+
+    def translation_view(self, mid, revision):
+        from mover_delivery_translation import LANG, cached, translation_status
+
+        if not revision:
+            return {"translation_status": {}, "translations": {}}
+        files = self.files(mid)
+        states = translation_status(files, revision)
+        if not self.translation_job and not self.busy:
+            for value in states.values():
+                if value["state"] in ("queued", "generating"):
+                    value.update(state="failed", reason="interrupted")
+        return {
+            "translation_status": states,
+            "translations": {
+                target: output
+                for target in LANG
+                if (output := cached(files, revision, target)) is not None
+            },
+        }
+
+    def _translation_notice(self, mid, revision):
+        self.bus.publish(
+            {
+                "type": "translation",
+                "id": mid,
+                "revision": revision,
+                "translation_status": self.translation_view(mid, revision)[
+                    "translation_status"
+                ],
+            }
+        )
+
+    def _translations_in_slot(self, mid, revision):
+        from mover_delivery_translation import prepare_languages
+
+        with self.lock:
+            self.translation_job = (mid, revision)
+        try:
+            while True:
+                try:
+                    prepare_languages(
+                        self.files(mid),
+                        revision,
+                        self._work(mid),
+                        self.cancel,
+                        lambda: self._translation_notice(mid, revision),
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "Translation preparation failed: %s", type(exc).__name__
+                    )
+                finally:
+                    self._translation_notice(mid, revision)
+                with self.lock:
+                    if not self.translation_pending or self.cancel.is_set():
+                        self.translation_pending.clear()
+                        self.translation_job = None
+                        break
+                    mid, revision = self.translation_pending.popitem()
+                    self.translation_job = (mid, revision)
+        finally:
+            with self.lock:
+                self.translation_job = None
+
+    def start_translations(self, mid, revision):
+        from mover_delivery_translation import (
+            translation_status,
+            save_translation_state,
+        )
+
+        files = self.files(mid)
+        states = translation_status(files, revision)
+        if not any(
+            value["state"] not in ("ready", "canonical") for value in states.values()
+        ):
+            return
+        with self.lock:
+            if self.translation_job:
+                self.translation_pending[mid] = revision
+                save_translation_state(
+                    files,
+                    revision,
+                    {
+                        key: value
+                        if value["state"] in ("canonical", "ready")
+                        else {"state": "queued"}
+                        for key, value in states.items()
+                    },
+                    files.edits()["token"],
+                )
+                return
+            if self.busy:
+                raise HTTPException(
+                    409, "Aguarde o processamento atual antes de preparar os idiomas."
+                )
+            save_translation_state(
+                files,
+                revision,
+                {
+                    key: value
+                    if value["state"] in ("canonical", "ready")
+                    else {"state": "queued"}
+                    for key, value in states.items()
+                },
+                files.edits()["token"],
+            )
+            self.busy = True
+            self.cancel.clear()
+            self.translation_job = (mid, revision)
+
+        def worker():
+            try:
+                with mover.gpu_slot(mover.source_root()):
+                    self._translations_in_slot(mid, revision)
+            except Exception as exc:
+                log.warning("Translation slot unavailable: %s", type(exc).__name__)
+                from mover_delivery_translation import save_translation_state
+
+                failed = {
+                    key: value
+                    if value["state"] in ("ready", "canonical")
+                    else {"state": "failed", "reason": type(exc).__name__}
+                    for key, value in states.items()
+                }
+                files = self.files(mid)
+                save_translation_state(files, revision, failed, files.edits()["token"])
+            finally:
+                with self.lock:
+                    self.translation_job = None
+                    self.translation_pending.clear()
+                self.release()
+                self._translation_notice(mid, revision)
+
+        self.worker_thread = threading.Thread(
+            target=worker, name="mover-translation-job"
+        )
+        try:
+            self.worker_thread.start()
+        except BaseException:
+            with self.lock:
+                self.translation_job = None
             self.release()
             raise
 
@@ -660,6 +810,10 @@ class Runner:
             progress=1.0,
         )
         self.bus.phase("partial" if partial else "done")
+        # Publish the canonical minutes before preparing translations. The caller
+        # already owns the GPU slot and each target shares one translation server.
+        if self.auto_translate and isinstance(policy, CorrectedMode) and policy.release:
+            self._translations_in_slot(mid, revision)
 
     # ---- histórico
     def history(self):
@@ -701,6 +855,30 @@ class Runner:
         self.damaged_meetings = damaged
         return sorted(result, key=lambda item: item["mtime"], reverse=True)
 
+    def playback_path(self, mid):
+        from mover_product_audio import authorized_path
+
+        files = self.files(mid)
+        root = Path(self.out_dir).resolve()
+        try:
+            saved = read_json(files.file("transcript.json"), {})
+            relative = Path((saved.get("audio") or {}).get("processing_path") or "")
+            work = saved.get("source_work")
+            if (
+                isinstance(work, str)
+                and work.startswith(mid + "-")
+                and len(relative.parts) == 2
+                and relative.parts[0] == work
+                and relative.name == "normalized.wav"
+            ):
+                return authorized_path(root, root / relative, existing=True)
+            recording = files.file("gravacao.wav")
+            if recording.is_file():
+                return authorized_path(root, recording, existing=True)
+        except (OSError, ValueError):
+            return None
+        return None
+
     def meeting(self, mid, revision=None):
         files = self.files(mid)
         transcript = files.file("transcricao.txt")
@@ -713,13 +891,17 @@ class Runner:
         edits = files.edits()
         saved = read_json(files.file("transcript.json"), {})
         rows = saved.get("segments", [])
-        lines = (
-            turn_lines(
-                saved.get("display_turns", rows),
-                edits["names"],
-                merge="display_turns" not in saved,
+        labels = participant_labels(rows, edits["names"])
+        turns = (
+            turn_groups(
+                saved.get("display_turns", rows), merge="display_turns" not in saved
             )
             if rows
+            else []
+        )
+        lines = (
+            turn_lines(turns, labels, merge=False)
+            if turns
             else transcript.read_text(encoding="utf-8-sig").splitlines()
         )
         ata = files.display(revision)
@@ -733,6 +915,13 @@ class Runner:
             "revisions": revisions,
             "edit_token": edits["token"],
             "speaker_names": edits["names"],
+            "speaker_labels": labels,
+            "manual_claims": edits.get("claims", {}).get(revision, {}),
+            "original_claims": (files.original(revision) or {}).get(
+                "structured_items", []
+            ),
+            "original_summary": (files.original(revision) or {}).get("resumo", ""),
+            "original_title": (files.original(revision) or {}).get("titulo", ""),
             "speakers": sorted(
                 {row.get("speaker_id") for row in rows if row.get("speaker_id")}
             ),
@@ -747,7 +936,9 @@ class Runner:
             "meeting_language": files.preferences().get("meeting_language", "auto"),
             "transcript_partial": not saved.get("text_assembly_complete", True)
             or not saved.get("timestamp_complete", True),
-            "source_turns": saved.get("display_turns", rows),
+            "source_turns": turns,
+            "playback_available": self.playback_path(mid) is not None,
+            **self.translation_view(mid, revision),
         }
 
 
@@ -1208,7 +1399,13 @@ async def job_regen(request: Request):
         revision = files.version()
         if body.get("revision") != revision or body.get("edit_token") != edits["token"]:
             raise HTTPException(409, "Reabra a reunião antes de regerar.")
-        if edits["actions"].get(revision) and body.get("acknowledge_edits") is not True:
+        if (
+            any(
+                edits.get(key, {}).get(revision)
+                for key in ("actions", "claims", "added", "removed", "confirmed")
+            )
+            and body.get("acknowledge_edits") is not True
+        ):
             raise HTTPException(
                 409,
                 "Confirme a nova versão. As correções anteriores serão preservadas.",
@@ -1278,7 +1475,7 @@ async def update_edits(mid: str, request: Request):
     if not isinstance(body, dict):
         raise HTTPException(400, "Correções inválidas.")
     with runner.lock:
-        if runner.busy:
+        if runner.busy and not runner.translation_job:
             raise HTTPException(409, "Aguarde o trabalho em andamento.")
         files = runner.files(mid)
         if not files.file("transcricao.txt").is_file():
@@ -1292,11 +1489,18 @@ async def update_edits(mid: str, request: Request):
                 body.get("additions"),
                 body.get("removed"),
                 body.get("confirmed"),
+                body.get("claims"),
             )
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+    if runner.auto_translate and files.version():
+        try:
+            runner.start_translations(mid, files.version())
+        except HTTPException:
+            # The edit is already durably saved; a later prepare request can fill the cache.
+            pass
     return runner.meeting(mid)
 
 
@@ -1310,7 +1514,7 @@ async def finalize_minutes(mid: str, request: Request):
     ):
         raise HTTPException(400, "Confirme a revisão humana da ata.")
     with runner.lock:
-        if runner.busy:
+        if runner.busy and not runner.translation_job:
             raise HTTPException(409, "Aguarde o trabalho em andamento.")
         try:
             runner.files(mid).finalize(body.get("revision"), body.get("edit_token"))
@@ -1319,9 +1523,76 @@ async def finalize_minutes(mid: str, request: Request):
     return runner.meeting(mid)
 
 
+@api.get("/api/meetings/{mid}/audio")
+def meeting_audio(mid: str):
+    path = runner.playback_path(mid)
+    if path is None:
+        raise HTTPException(404, "Áudio salvo indisponível.")
+    return FileResponse(path, media_type="audio/wav")
+
+
+@api.post("/api/meetings/{mid}/reprocess")
+async def reprocess_meeting(mid: str, request: Request):
+    body = await request.json()
+    source = runner.playback_path(mid)
+    if source is None:
+        raise HTTPException(404, "Áudio salvo indisponível.")
+    files = runner.files(mid)
+    if (
+        body.get("revision") != files.version()
+        or body.get("edit_token") != files.edits()["token"]
+    ):
+        raise HTTPException(409, "Reabra a reunião antes de processar.")
+    declared = meeting_language(body.get("declared", "auto"))
+    lang = lang_ok(body.get("lang"))
+    policy = minutes_policy(body.get("content_kind", "auto"), representation=None)
+    label = (
+        metadata(files.original(files.version()) or {}).get("fonte") or "Audio salvo"
+    )
+    new_id = meeting_id("reprocess")
+
+    def run():
+        new_files = runner.files(new_id)
+        new_files.set_preferences(
+            source=label,
+            content_kind=policy_kind(policy),
+            meeting_language=declared,
+            reprocessed_from=mid,
+        )
+        runner.bus.phase("decoding", id=new_id)
+        with mover.gpu_slot(mover.source_root()):
+            runner.process_audio(
+                source, new_id, label, lang, runner._work(new_id), policy
+            )
+
+    runner.start("reprocess", label, run)
+    return {"ok": True, "id": new_id}
+
+
+@api.get("/api/meetings/{mid}/translations")
+def translations(mid: str, revision: str):
+    if revision not in runner.files(mid).revisions():
+        raise HTTPException(404, "Versão não encontrada.")
+    return runner.translation_view(mid, revision)
+
+
+@api.post("/api/meetings/{mid}/prepare-languages")
+async def prepare_meeting_languages(mid: str, request: Request):
+    body = await request.json()
+    files = runner.files(mid)
+    revision = body.get("revision")
+    if (
+        revision not in files.revisions()
+        or body.get("edit_token") != files.edits()["token"]
+    ):
+        raise HTTPException(409, "Reabra a revisão antes de traduzir.")
+    runner.start_translations(mid, revision)
+    return runner.translation_view(mid, revision)
+
+
 @api.post("/api/meetings/{mid}/translate")
 async def translate_minutes(mid: str, request: Request):
-    from mover_delivery_translation import cached, generate_cached
+    from mover_delivery_translation import cached
 
     body = await request.json()
     files = runner.files(mid)
@@ -1333,37 +1604,34 @@ async def translate_minutes(mid: str, request: Request):
         raise HTTPException(409, "Reabra a revisão antes de traduzir.")
     if metadata(files.original(revision)).get("idioma") == target:
         return {"ata": files.display(revision), "cached": True}
-    old = cached(files, revision, target)
-    if old is not None:
-        return {"ata": old, "cached": True}
-    runner.reserve()
-    try:
+    output = cached(files, revision, target)
+    if output is None:
+        raise HTTPException(409, "Idioma ainda não preparado. Use Preparar idiomas.")
+    return {"ata": output, "cached": True}
 
-        def work():
-            with mover.gpu_slot(mover.source_root()):
-                return generate_cached(
-                    files, revision, target, runner._work(mid), runner.cancel
-                )
 
-        task = asyncio.create_task(asyncio.to_thread(work))
-        try:
-            translated = await asyncio.shield(task)
-        except asyncio.CancelledError:
-            runner.cancel.set()
-            await task
-            raise
-        return {"ata": translated, "cached": False}
-    except Exception as exc:
-        raise HTTPException(
-            422, f"Tradução indisponível: {type(exc).__name__}. Revise a ata original."
-        ) from exc
-    finally:
-        runner.release()
+def export_filename(ata, kind):
+    meta = metadata(ata)
+    title = re.sub(r"[^\w\s.-]+", "", ata.get("titulo") or "Meeting").strip(" .")[:100]
+    date = re.sub(r"[^0-9]+", "-", str(meta.get("data") or "")[:10]).strip("-")
+    lang = {"português": "pt", "English": "en", "中文": "zh"}.get(
+        meta.get("idioma"), "und"
+    )
+    name = (
+        "-".join(part for part in (title, date, lang) if part)
+        + "."
+        + kind.rsplit(".", 1)[-1]
+    )
+    return f"attachment; filename*=UTF-8''{quote(name, safe='')}"
 
 
 @api.get("/api/files/{mid}/{kind}")
 def download(
-    mid: str, kind: str, revision: str | None = None, translation: str | None = None
+    mid: str,
+    kind: str,
+    revision: str | None = None,
+    translation: str | None = None,
+    evidence_appendix: bool = False,
 ):
     if kind not in FILE_KINDS | {"ata.pdf", "ata.docx"}:
         raise HTTPException(400, "Arquivo inválido.")
@@ -1387,9 +1655,9 @@ def download(
 
                 try:
                     data = (
-                        docx_bytes(item["ata"])
+                        docx_bytes(item["ata"], evidence_appendix)
                         if kind == "ata.docx"
-                        else pdf_bytes(item["ata"], runner.out_dir)
+                        else pdf_bytes(item["ata"], runner.out_dir, evidence_appendix)
                     )
                 except Exception as exc:
                     raise HTTPException(
@@ -1400,7 +1668,7 @@ def download(
                     media_type="application/pdf"
                     if kind == "ata.pdf"
                     else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    headers={"Content-Disposition": f'attachment; filename="{kind}"'},
+                    headers={"Content-Disposition": export_filename(item["ata"], kind)},
                 )
             data = {
                 "ata.json": lambda: json.dumps(
@@ -1412,7 +1680,11 @@ def download(
             return Response(
                 data,
                 media_type="application/json" if kind == "ata.json" else "text/plain",
-                headers={"Content-Disposition": f'attachment; filename="{kind}"'},
+                headers={
+                    "Content-Disposition": export_filename(item["ata"], kind)
+                    if kind.startswith("ata.") and item["ata"]
+                    else f'attachment; filename="{kind}"'
+                },
             )
     elif kind == "transcript.json":
         files = runner.files(mid)
