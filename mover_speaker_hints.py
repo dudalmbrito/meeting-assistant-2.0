@@ -698,6 +698,8 @@ def introductions(all_blocks, index, lowercase=False):
         name, end = proper_name(text, cue.end())
         if name and folded(name)[0] not in NOT_NAMES:
             found.append(named(all_blocks, index, name, cue.start(), end))
+    if mostly_cjk(text):
+        found.extend(zh_introductions(block))
     for cue in NICKNAME.finditer(text):
         name, end = person(text, cue.end())
         if name and folded(name)[0] not in NOT_NICKNAMES | NOT_NAMES:
@@ -895,9 +897,13 @@ def handovers(all_blocks, index):
     ):
         return []
     text, items = win["text"], []
-    for name, start, end in handover_names(text):
+    chinese = mostly_cjk(text)
+    calls = handover_names(text) + (zh_handover_names(text) if chinese else [])
+    for name, start, end in calls:
         name_start = text.rindex(name, start, end)
         if not trusted(win, name_start, name_start + len(name)):
+            continue
+        if chinese and len(text[end:].strip()) > ZH_TAIL:
             continue
         if not closes_speech(text, max(end, name_start + len(name))):
             continue
@@ -926,16 +932,21 @@ def thanks(all_blocks, index):
     if ended is None or begins is None or not 0 <= begins - ended <= HANDOVER_SECONDS:
         return None, None
     cue = THANKS.match(block["text"])
-    if not cue:
-        return None, None
-    name, end = person(block["text"], cue.end())
+    name = None
+    if cue:
+        cue_start = cue.start()
+        name, end = person(block["text"], cue.end())
+    if not name and mostly_cjk(block["text"]):
+        zh = zh_thanks_name(block["text"])
+        if zh:
+            name, cue_start, end = zh
     if not name:
         return None, None
-    start = block["text"].rindex(name, cue.end(), end)
+    start = block["text"].rindex(name, 0, end)
     if on_edge(block, start, start + len(name)):
         return None, None
     win = {"text": block["text"], "parts": [(block, 0)]}
-    return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue.start(), end)
+    return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue_start, end)
 
 
 def roll_call(all_blocks, index):
@@ -1012,6 +1023,8 @@ def references(block):
             if not name or (after and not after.match(text, end)):
                 continue
             found.append((name, quote_around(text, cue.start(), end)))
+    if mostly_cjk(text):
+        found.extend(zh_references(text))
     return found
 
 
@@ -1165,6 +1178,208 @@ def deduplicated(items):
         if not (item["role"] is None and item["name"] in names_with_role)
         and not (item["name"] is None and item["role"] in roles_with_name)
     ]
+
+# ---------------------------------------------------------------------------
+# Chinese. No spaces and no capitals: a name is a common surname, then one or
+# two given characters up to a stop, a particle or the end ("我是王磊。");
+# a surname and a title as one name ("王老师", "李总"); or 小/老 and a
+# surname ("小王"). Only blocks whose text is mostly CJK use these rules.
+
+ZH_SURNAMES_2 = ("欧阳", "司马", "诸葛", "上官", "歐陽", "司馬", "諸葛")
+ZH_SURNAMES = set(
+    "王李张刘陈杨黄赵吴周徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡"
+    "余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯"
+    "龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤"
+    "張劉陳楊黃趙吳孫馬鄭謝許韓馮鄧蕭葉蘇呂盧鍾譚陸範賈韋鄒閆龍賀顧龔萬錢嚴湯羅"
+)
+ZH_TITLES = (
+    "老师", "经理", "主任", "博士", "教授", "院长", "书记", "局长", "处长", "部长", "主席",
+    "老師", "經理", "書記", "處長", "總", "总", "工",
+)
+ZH_STOPS = set("，。！？、,.!?；;：:…“”\"'（）() \t\n") | set("的了呢吧啊呀哈嘛")
+# Characters that never are part of a given name right after a surname.
+ZH_NOT_GIVEN = set(
+    "是在说們们个個一不这這那就也都和跟要会會能有我你他她它来來去到给給对對把被让讓叫姓"
+    "说說的了呢吧啊呀哈嘛个么麼吗嗎还還很太再又才"
+)
+ZH_PARTICLE_AFTER_NAME = set("的了呢吧啊呀哈嘛")
+ZH_FALSE_STARTS = (
+    "说", "說", "觉得", "覺得", "不是", "在", "想", "这样", "這樣", "一个", "一個", "从", "從",
+    "因为", "因為", "真", "要", "那个", "那個", "这个", "這個", "做", "负责", "負責",
+)
+CJK = re.compile(r"[\u3400-\u9fff]")
+LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
+
+# Closed list of roles in Chinese, longest first.
+ZH_ROLES = (
+    ("工业设计师", "Designer industrial"), ("工業設計師", "Designer industrial"),
+    ("工业设计", "Designer industrial"), ("工業設計", "Designer industrial"),
+    ("项目经理", "Gerente de projeto"), ("項目經理", "Gerente de projeto"),
+    ("产品经理", "Gerente de produto"), ("產品經理", "Gerente de produto"),
+    ("设计师", "Designer"), ("設計師", "Designer"),
+    ("主持人", "Moderador(a)"),
+    ("市场", "Marketing"), ("市場", "Marketing"), ("营销", "Marketing"), ("營銷", "Marketing"),
+    ("主席", "Presidente"), ("秘书", "Secretário(a)"), ("秘書", "Secretário(a)"),
+)
+ROLE_LABELS.update({role: label for role, label in ZH_ROLES})
+ZH_ROLE = (
+    "(?P<role>" + "|".join(re.escape(role) for role, _ in ZH_ROLES) + ")"
+    "(?![部组組司中团團处處科])"
+)
+ZH_ROLE_INTROS = (
+    re.compile(r"我是(?:这次的|這次的|本次的|今天的)?" + ZH_ROLE),
+    re.compile(r"我(?:主要)?(?:负责|負責)" + ZH_ROLE + r"(?:的|这块|這塊|方面|工作)"),
+)
+# Z1: 我是X / 我叫X / 大家好，我是X / 本人X.
+ZH_NAME_INTRO = re.compile(r"(?:我是|我叫|本人)")
+# Z2: 我姓X / 免贵姓X: only the surname.
+ZH_SURNAME_INTRO = re.compile(r"(?:免贵姓|免貴姓|我姓)")
+# Z7: on a call, at the start: 喂，我是X / 我是X部的Y.
+ZH_CALL_LEAD = re.compile(r"(?:[嗯呃啊哦喂]+[，,。!！\s]*)*")
+ZH_DEPARTMENT = re.compile(r"我是[\u3400-\u9fff]{1,8}?(?:部|组|組|公司|中心|团队|團隊|处|處|科)的")
+# Z4: handover at the end of the caller's speech.
+ZH_HANDOVER_BEFORE = re.compile(r"(?:下面有请|下面有請|有请|有請|该你了[，,]?|該你了[，,]?|请|請)")
+ZH_HANDOVER_AFTER_REQUEST = re.compile(r"(?:发言|發言|来讲一下|來講一下|讲一下|講一下|说一下|說一下|来说一下|來說一下|来说|來說)")
+ZH_REQUEST_WORDS = ("发言", "發言", "来讲", "來講", "讲一下", "講一下", "说一下", "說一下", "来说", "來說")
+ZH_HANDOVER_AFTER_NAME = re.compile(r"[，,]?\s*你(?:来|來)?(?:说|說|讲|講)(?:一下|吧)?")
+ZH_TAIL = 40
+# Z5: thanks at the start of the next speech.
+ZH_THANKS = re.compile(r"(?:(?:好的?|嗯|那|OK|ok)[，,。\s]*)?(?:谢谢|謝謝|感谢|感謝)")
+# Z8: the speaker talks about X in the third person.
+ZH_REFERENCES = (
+    (re.compile(r"(?:刚才|剛才)"), re.compile(r"(?:说|說|讲|講|提到)"), ("说", "說", "讲", "講", "提到")),
+    (re.compile(r"我同意"), re.compile(r"的(?:观点|觀點|看法|意见|意見)"), ()),
+    (re.compile(r"正如"), re.compile(r"所(?:说|說)"), ("所说", "所說")),
+    (re.compile(r"像"), re.compile(r"(?:说|說)的"), ("说的", "說的")),
+)
+
+
+def mostly_cjk(text):
+    """True when CJK characters outnumber Latin letters in text."""
+    cjk = len(CJK.findall(text))
+    return cjk > 0 and cjk > len(LATIN.findall(text))
+
+
+def zh_stop_at(text, position, followers=()):
+    return (
+        position >= len(text)
+        or text[position] in ZH_STOPS
+        or not CJK.match(text[position])
+        or text.startswith(tuple(followers), position)
+    )
+
+
+def zh_name(text, start, followers=()):
+    """(name, end) for a Chinese name at text[start:], or (None, start)."""
+    if text.startswith(("小", "老"), start) and start + 1 < len(text):
+        surname = text[start + 1]
+        if surname in ZH_SURNAMES and zh_stop_at(text, start + 2, followers):
+            return text[start : start + 2], start + 2
+    surname = next((s for s in ZH_SURNAMES_2 if text.startswith(s, start)), None)
+    if surname is None and start < len(text) and text[start] in ZH_SURNAMES:
+        surname = text[start]
+    if surname is None:
+        return None, start
+    after = start + len(surname)
+    for title in sorted(ZH_TITLES, key=len, reverse=True):
+        if text.startswith(title, after) and zh_stop_at(text, after + len(title), followers):
+            return text[start : after + len(title)], after + len(title)
+    for size in (2, 1):
+        given = text[after : after + size]
+        if (
+            len(given) == size
+            and all(CJK.match(c) and c not in ZH_NOT_GIVEN for c in given)
+            and zh_stop_at(text, after + size, followers)
+        ):
+            return text[start : after + size], after + size
+    return None, start
+
+
+def zh_introductions(block):
+    """Z1, Z2, Z3 and Z7 in a mostly Chinese block."""
+    text, found = block["text"], []
+    lead = ZH_CALL_LEAD.match(text).end()
+    call = text[:lead].strip().startswith("喂")
+    for cue in ZH_NAME_INTRO.finditer(text):
+        after = text[cue.end():]
+        if cue.group() == "我是" and after.startswith(ZH_FALSE_STARTS):
+            continue
+        if LATIN.match(after[:1] or " "):
+            name, end = proper_name(text, cue.end(), capitals=NAME_CAPITALS)
+        else:
+            name, end = zh_name(text, cue.end())
+        if not name:
+            continue
+        if call and cue.start() <= lead + 2:
+            found.append(suggestion(name, None, "identificacao", block, cue.start(), end, confidence="media"))
+        else:
+            found.append(named_zh(block, name, cue.start(), end, "autoapresentacao", "alta"))
+    department = ZH_DEPARTMENT.match(text, lead)
+    if department:
+        name, end = zh_name(text, department.end())
+        if name:
+            found.append(named_zh(block, name, department.start(), end, "identificacao", "media"))
+    for cue in ZH_SURNAME_INTRO.finditer(text):
+        position = cue.end()
+        surname = next((s for s in ZH_SURNAMES_2 if text.startswith(s, position)), None)
+        if surname is None and position < len(text) and text[position] in ZH_SURNAMES:
+            surname = text[position]
+        if surname and zh_stop_at(text, position + len(surname)) or (
+            surname and text[position + len(surname) : position + len(surname) + 1] in ("名", "叫")
+        ):
+            item = named_zh(block, surname, cue.start(), position + len(surname), "autoapresentacao", "media")
+            if item:
+                item["surname_only"] = True
+            found.append(item)
+    for cue in (cue for pattern in ZH_ROLE_INTROS for cue in pattern.finditer(text)):
+        if on_edge(block, cue.start("role"), cue.end("role")):
+            continue
+        found.append(suggestion(None, cue["role"], "autoapresentacao", block, cue.start(), cue.end()))
+    return [item for item in found if item]
+
+
+def named_zh(block, name, start, end, kind, confidence):
+    if on_edge(block, end - len(name), end):
+        return None
+    return suggestion(name, None, kind, block, start, end, confidence=confidence)
+
+
+def zh_handover_names(text):
+    """(name, cue start, name end) for Chinese handover calls in text."""
+    found = []
+    for cue in ZH_HANDOVER_BEFORE.finditer(text):
+        name, end = zh_name(text, cue.end(), ZH_REQUEST_WORDS)
+        if not name:
+            continue
+        if cue.group().startswith(("请", "請")) and not ZH_HANDOVER_AFTER_REQUEST.match(text, end):
+            continue
+        found.append((name, cue.start(), end))
+    for match in re.finditer(r"(?:^|(?<=[，,。！？!?\s]))", text):
+        name, end = zh_name(text, match.end(), ("你",))
+        if name and ZH_HANDOVER_AFTER_NAME.match(text, end):
+            found.append((name, match.end(), ZH_HANDOVER_AFTER_NAME.match(text, end).end()))
+    return found
+
+
+def zh_thanks_name(text):
+    """(name, cue start, name end) when text opens thanking someone by name."""
+    cue = ZH_THANKS.match(text)
+    if not cue:
+        return None
+    name, end = zh_name(text, cue.end())
+    if not name:
+        return None
+    return name, cue.start(), end
+
+
+def zh_references(text):
+    found = []
+    for before, after, followers in ZH_REFERENCES:
+        for cue in before.finditer(text):
+            name, end = zh_name(text, cue.end(), followers)
+            if name and after.match(text, end):
+                found.append((name, quote_around(text, cue.start(), end)))
+    return found
 
 
 def speaker_suggestions(turns):

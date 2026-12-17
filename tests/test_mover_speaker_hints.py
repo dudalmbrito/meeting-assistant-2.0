@@ -917,3 +917,142 @@ class ThirdPersonReferenceTest(unittest.TestCase):
             turn(2, "s2", "Obrigada.", 13, end=30),
         ]
         self.assertEqual(only(speaker_suggestions(turns), "s2"), [("Renata", None, "passagem", "media")])
+
+
+def zh_only(text, speaker="s1"):
+    return only(speaker_suggestions([turn(1, speaker, text, 1)]), speaker)
+
+
+class ChineseNameCutTest(unittest.TestCase):
+    def test_self_introductions(self):
+        for text, name in (
+            ("大家好，我是王磊。今天我们讨论预算。", "王磊"),
+            ("我叫李娜，负责这个项目。", "李娜"),
+            ("本人张伟，来自技术部。", "张伟"),
+            ("我是欧阳娜娜。", "欧阳娜娜"),
+            ("我是陈明的，嗯，不对。", "陈明"),          # name followed by 的
+            ("大家好我是王老师", "王老师"),
+            ("我是小王，刚来的。", "小王"),
+            ("我是李总。", "李总"),
+            ("我叫David，来自上海。", "David"),            # Chinese and English
+            ("大家好，我是劉德華。", "劉德華"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(zh_only(text), [(name, None, "autoapresentacao", "alta")])
+
+    def test_false_starts_and_non_names(self):
+        for text in (
+            "我是说这个方案还不行。",
+            "我是觉得预算太高了。",
+            "我是不是应该先发言？",
+            "我是在想这个问题。",
+            "我是想问一下进度。",
+            "我是这样理解的。",
+            "我是一个比较直接的人。",
+            "我是从北京过来的。",
+            "我是因为下雨迟到了。",
+            "我是家电这块的。",
+            "我是否把这个机器进行调整。",
+            "我是超市我负责进货。",
+            "我叫你来是有事。",
+            "谢谢老师。",
+            "我是王，嗯，王什么来着我是说。",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(zh_only(text), [])
+
+    def test_only_mostly_chinese_blocks(self):
+        # A Chinese word inside an English sentence does not trigger the rules.
+        text = "I think the slide that says 我是王磊 is wrong, we should change the template and the colours."
+        self.assertEqual(zh_only(text), [])
+
+
+class ChineseCuesTest(unittest.TestCase):
+    def test_surname_only(self):
+        for text, name in (("免贵姓王。", "王"), ("我姓欧阳，欧阳修的欧阳。", "欧阳"), ("我姓李，叫李娜。", "李")):
+            with self.subTest(text=text):
+                result = speaker_suggestions([turn(1, "s1", text, 1)])
+                (item, *rest) = result["suggestions"]["s1"]
+                if text.startswith("我姓李"):
+                    # 叫李娜 is not 我叫: only the surname.
+                    self.assertEqual(only(result, "s1"), [(name, None, "autoapresentacao", "media")])
+                self.assertEqual((item["name"], item["confidence"]), (name, "media"))
+                self.assertTrue(item["surname_only"])
+
+    def test_roles(self):
+        for text, role in (
+            ("我是项目经理，今天主持会议。", "Gerente de projeto"),
+            ("我是这次的产品经理。", "Gerente de produto"),
+            ("我是设计师。", "Designer"),
+            ("我是工业设计师。", "Designer industrial"),
+            ("我主要负责市场这块。", "Marketing"),
+            ("我负责营销的。", "Marketing"),
+            ("我是主持人。", "Moderador(a)"),
+            ("我是秘书。", "Secretário(a)"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(zh_only(text), [(None, role, "autoapresentacao", "alta")])
+
+    def test_roles_that_name_nothing(self):
+        for text in ("市场部的人说预算太高。", "我们需要一个设计师。", "主持人刚才说了什么？"):
+            with self.subTest(text=text):
+                self.assertEqual(zh_only(text), [])
+
+    def test_call_identification(self):
+        for text, name in (("喂，我是王磊，听得到吗？", "王磊"), ("我是市场部的李娜，打扰一下。", "李娜")):
+            with self.subTest(text=text):
+                self.assertEqual(zh_only(text), [(name, None, "identificacao", "media")])
+
+    def test_handovers(self):
+        for call, name in (
+            ("预算就讲到这里。下面有请王总。", "王总"),
+            ("有请李娜。", "李娜"),
+            ("好，请张伟发言。", "张伟"),
+            ("请王老师来讲一下。", "王老师"),
+            ("小王，你来说一下。", "小王"),
+            ("该你了，陈明。", "陈明"),
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(only(speaker_suggestions(handover_case(call, "好的。我先说进度。")), "s2"),
+                                 [(name, None, "passagem", "media")])
+
+    def test_handovers_that_name_nobody(self):
+        long_tail = "下面有请王总。" + "我们还要讨论很多别的事情，比如预算、进度、人员安排、场地、宣传、设备采购和后续的维护计划，这些都要一项一项过。"
+        for call in (
+            "请大家发言。",
+            "请你来讲一下。",
+            "王总说过这个问题。",
+            long_tail,
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call, "好的。"))["suggestions"], {})
+        self.assertEqual(speaker_suggestions(handover_case("有请李娜。", "好的。", gap=45))["suggestions"], {})
+
+    def test_thanks(self):
+        for thanks, name in (("谢谢王总的分享。我们继续。", "王总"), ("好的，感谢李娜。", "李娜"), ("谢谢小王。", "小王")):
+            with self.subTest(thanks=thanks):
+                turns = [turn(1, "s2", "我就说到这里。", 10, end=20), turn(2, "s1", thanks, 22)]
+                self.assertEqual(only(speaker_suggestions(turns), "s2"), [(name, None, "agradecimento", "media")])
+
+    def test_thanks_that_name_nobody(self):
+        for thanks in ("谢谢大家。", "谢谢你们了。", "感谢老师们的辛苦付出。", "非常感谢。"):
+            with self.subTest(thanks=thanks):
+                turns = [turn(1, "s2", "我就说到这里。", 10, end=20), turn(2, "s1", thanks, 22)]
+                self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_handover_and_thanks_agree(self):
+        turns = handover_case("下面有请王总。", "好的。我说一下进度。", thanks="谢谢王总的分享。")
+        self.assertEqual(only(speaker_suggestions(turns), "s2"), [("王总", None, "passagem", "alta")])
+
+    def test_reference_blocks_the_name(self):
+        for reference in ("刚才王总说预算不够。", "我同意王总的观点。", "正如王总所说，时间很紧。"):
+            with self.subTest(reference=reference):
+                turns = handover_case("下面有请王总。", "好的。" + reference)
+                result = speaker_suggestions(turns)
+                self.assertEqual(result["suggestions"], {})
+                self.assertEqual(result["conflicts"][0]["type"], "referencia")
+                self.assertEqual(result["conflicts"][0]["value"], "王总")
+
+    def test_reference_never_creates(self):
+        self.assertEqual(speaker_suggestions([turn(1, "s1", "刚才王总说预算不够。", 1)]),
+                         {"suggestions": {}, "conflicts": []})
