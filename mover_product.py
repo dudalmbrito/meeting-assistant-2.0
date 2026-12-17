@@ -210,6 +210,31 @@ def turn_groups(rows, *, merge=True):
     ]
 
 
+# Words the diarizer only partly covered sit at the edge of a turn. A few of
+# them do not make a quote uncertain when every other word has one speaker.
+EDGE_WORDS = 4
+
+
+def edge_words_removed(ids, rows):
+    edge = [
+        i
+        for i in ids
+        if i in rows and rows[i].get("speaker_state") == "partial_coverage"
+    ]
+    assigned = [
+        i for i in ids if i in rows and rows[i].get("speaker_state") == "assigned"
+    ]
+    if (
+        not edge
+        or len(edge) > EDGE_WORDS
+        or len(edge) + len(assigned) != len(ids)
+        or len(assigned) < 3 * len(edge)
+        or len({rows[i].get("speaker_id") for i in assigned}) != 1
+    ):
+        return ids
+    return assigned
+
+
 def participant_labels(rows, names):
     rows = list(rows)
     speakers = sorted({row["speaker_id"] for row in rows if row.get("speaker_id")})
@@ -678,6 +703,7 @@ class MeetingFiles:
                         and rows[i].get("speaker_state") == "no_timestamp"
                     )
                 ] or ids
+                ids = edge_words_removed(ids, rows)
                 speakers = {
                     rows[i].get("speaker_id")
                     for i in ids

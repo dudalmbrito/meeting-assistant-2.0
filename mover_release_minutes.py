@@ -1,6 +1,7 @@
 """Provisional E11-D minutes with explicit model selection and context limits."""
 
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -34,7 +35,10 @@ ROLE_ACTIONS = (
     "even when a related decision is also listed. "
     "Something that already happened, such as an invitation, an opening or a "
     "speaker handing over the floor, is a fact, never an action or a decision. "
-    "A decision is a choice the participants agree on in this meeting."
+    "A decision is a choice the participants agree on in this meeting. "
+    "The owner of an action is the person or role who receives the task, never "
+    "the speaker who hands it out. Never write a speaker ID such as Speaker_001 "
+    "in an item's text or owner."
 )
 SEED = 42
 TEMPERATURE = 0.1
@@ -180,7 +184,41 @@ def single_plan(rows, language, work, policy, tokens, groups=None):
     return calls
 
 
-class SequentialServer(ConditionServer):
+def local_refs(messages, raw):
+    """Drop refs to spans outside this request when an item also cites its own.
+
+    The model sometimes adds the last span of the previous group to a finding.
+    That extra number made the whole finding unbound, and a group could lose
+    all six findings. An item that cites no span of its own still fails."""
+    try:
+        allowed = {entry["ref"] for entry in json.loads(messages[-1]["content"])}
+        result = json.loads(raw)
+    except (ValueError, KeyError, TypeError):
+        return raw
+    if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+        return raw
+    for item in result["items"]:
+        refs = item.get("refs") if isinstance(item, dict) else None
+        if isinstance(refs, list):
+            kept = [ref for ref in refs if ref in allowed]
+            if kept and len(kept) != len(refs):
+                item["refs"] = kept
+    return json.dumps(result, ensure_ascii=False)
+
+
+class LocalRefs:
+    def generate(self, messages, schema):
+        raw, usage = super().generate(messages, schema)
+        if "items" in schema["properties"]:
+            raw = local_refs(messages, raw)
+        return raw, usage
+
+
+class GroupBudgetServer(LocalRefs, BudgetServer):
+    pass
+
+
+class SequentialServer(LocalRefs, ConditionServer):
     def __init__(self, server, work):
         super().__init__(
             server, work, seed=SEED, output_cap=mover.RESERVED, single=False
@@ -210,7 +248,7 @@ def generate(server, rows, language, work, status, content_kind):
         wrapped = SequentialServer(server, work)
         groups = None
     else:
-        wrapped = BudgetServer(server, work, SEED, mover.RESERVED, expected)
+        wrapped = GroupBudgetServer(server, work, SEED, mover.RESERVED, expected)
     ledger, _, report = detailed_corrected(
         wrapped,
         rows,
