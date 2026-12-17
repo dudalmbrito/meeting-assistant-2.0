@@ -793,3 +793,127 @@ class EnglishCuesTest(unittest.TestCase):
             with self.subTest(call=call):
                 self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
         self.assertEqual(speaker_suggestions(handover_case("Let's hear from Laura.", gap=45))["suggestions"], {})
+
+
+class CallIdentificationTest(unittest.TestCase):
+    def test_identification_at_the_start(self):
+        for text, name in (
+            ("Alô, aqui é a Renata, da Voz das Mulheres. Vocês me ouvem?", "Renata"),
+            ("Boa tarde, aqui é o Dr. Paulo Souza, do sindicato.", "Paulo Souza"),
+            ("Quem fala é o Pedro. Estou no carro.", "Pedro"),
+            ("Oi, aqui quem fala é Ana Lima, tudo bem?", "Ana Lima"),
+            ("Renata falando, pode seguir.", "Renata"),
+            ("Laura here. Sorry I'm late.", "Laura"),
+            ("Hi, it's Mary from finance.", "Mary"),
+        ):
+            with self.subTest(text=text):
+                turns = [turn(1, "s9", "Vamos começar.", 0), turn(2, "s1", text, 5)]
+                self.assertEqual(only(speaker_suggestions(turns), "s1"),
+                                 [(name, None, "identificacao", "media")])
+
+    def test_lowercase_transcript(self):
+        filler = turn(2, "s2", "ok then we can move on to the next point of the agenda and talk about the budget for the project", 10)
+        turns = [turn(1, "s1", "oi quem fala é renata", 1), filler]
+        self.assertEqual(only(speaker_suggestions(turns), "s1"), [("Renata", None, "identificacao", "media")])
+
+    def test_not_an_identification(self):
+        for text in (
+            "This is Crown, the one we're wearing.",                      # "this is X" alone
+            "Aqui é o lugar onde a gente testa as peças.",                # a place
+            "Vamos lá. Depois de muito tempo, aqui é a Renata, da Voz das Mulheres, que vai falar com vocês sobre a pauta de hoje.",  # not at the start
+            "Zoom here. Teams falando.",                                  # products
+            "Same here, I agree.",                                        # not a name
+            "Everyone here?",
+            "Aqui é a Renata que manda nos relatórios.",                  # no "falando" or "da/do"
+            "It's Monday from now on.",                                   # a day
+        ):
+            with self.subTest(text=text):
+                turns = [turn(1, "s9", "Vamos começar.", 0), turn(2, "s1", text, 5)]
+                self.assertNotIn("s1", speaker_suggestions(turns)["suggestions"])
+
+
+class FarewellExchangeTest(unittest.TestCase):
+    def test_crossed_farewells(self):
+        for call, reply, x, y in (
+            ("Era isso por hoje. Tchau, Daniel.", "Valeu, Ana, até a próxima.", "Daniel", "Ana"),
+            ("Obrigado e até logo, Professor Sérgio.", "Um abraço, Daniel.", "Sérgio", "Daniel"),
+            ("That's all. Bye, John.", "See you, Mary.", "John", "Mary"),
+            ("Take care, Laura.", "Cheers, Andrew!", "Laura", "Andrew"),
+        ):
+            with self.subTest(call=call):
+                result = speaker_suggestions(greeting_case(call, reply))
+                self.assertEqual(only(result, "s2"), [(x, None, "despedida", "media")])
+                self.assertEqual(only(result, "s1"), [(y, None, "despedida", "media")])
+
+    def test_farewell_without_a_crossed_reply_names_nobody(self):
+        for call, reply in (
+            ("Tchau, Daniel.", "Tchau a todos."),
+            ("Tchau, Daniel.", "Obrigado pela conversa."),
+            ("Até mais, pessoal.", "Tchau, Ana."),
+            ("Tchau, Daniel.", "Tchau, Daniel."),
+            ("Tchau, Daniel. " + LONG, "Tchau, Ana."),
+            ("Tchau, Daniel.", "Tchau, Ana, tchau, Pedro."),
+        ):
+            with self.subTest(call=call, reply=reply):
+                self.assertEqual(speaker_suggestions(greeting_case(call, reply))["suggestions"], {})
+        self.assertEqual(speaker_suggestions(greeting_case("Tchau, Daniel.", "Tchau, Ana.", gap=45))["suggestions"], {})
+
+    def test_greeting_and_farewell_agree(self):
+        turns = [
+            turn(1, "s1", "Boa tarde, Daniel.", 10, end=12),
+            turn(2, "s2", "Boa tarde, Ana. Hoje vamos falar de futebol e de muita coisa.", 13, end=60),
+            turn(3, "s1", "Foi ótimo. Tchau, Daniel.", 61, end=63),
+            turn(4, "s2", "Tchau, Ana.", 64, end=65),
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Daniel", None, "cumprimento", "media")])
+        self.assertEqual(only(result, "s1"), [("Ana", None, "cumprimento", "media")])
+        self.assertEqual(result["conflicts"], [])
+
+
+class ThirdPersonReferenceTest(unittest.TestCase):
+    def test_reference_removes_the_name_from_this_speaker(self):
+        for reference in (
+            "Como a Renata disse, o prazo é curto.",
+            "Concordo com o Dr. Paulo Souza.",
+            "Concordo plenamente com a Renata.",
+            "O que a Renata falou é importante.",
+            "Volto à fala da Renata.",
+            "As Renata said, the deadline is short.",
+            "I agree with Renata.",
+            "That is not what Renata said.",
+            "Building on Renata's point, we need more time.",
+        ):
+            with self.subTest(reference=reference):
+                name = "Paulo Souza" if "Paulo" in reference else "Renata"
+                turns = [
+                    turn(1, "s1", f"Passo a palavra à {name}.", 10, end=12),
+                    turn(2, "s2", "Obrigada. " + reference, 13, end=30),
+                ]
+                result = speaker_suggestions(turns)
+                self.assertEqual(result["suggestions"], {})
+                (conflict,) = result["conflicts"]
+                self.assertEqual(conflict["type"], "referencia")
+                self.assertEqual(conflict["speakers"], ["s2"])
+                self.assertIn(name.split()[0], conflict["quote"])
+
+    def test_reference_never_creates_a_suggestion(self):
+        turns = [turn(1, "s1", "Como a Renata disse, concordo com o Paulo.", 1)]
+        result = speaker_suggestions(turns)
+        self.assertEqual(result, {"suggestions": {}, "conflicts": []})
+
+    def test_reference_to_someone_else_keeps_the_suggestion(self):
+        turns = [
+            turn(1, "s1", "Passo a palavra à Renata.", 10, end=12),
+            turn(2, "s2", "Obrigada. Como o Paulo disse, o prazo é curto.", 13, end=30),
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Renata", None, "passagem", "media")])
+        self.assertEqual(result["conflicts"], [])
+
+    def test_reference_by_another_speaker_does_not_count(self):
+        turns = [
+            turn(1, "s1", "Como a Renata disse antes. Passo a palavra à Renata.", 10, end=12),
+            turn(2, "s2", "Obrigada.", 13, end=30),
+        ]
+        self.assertEqual(only(speaker_suggestions(turns), "s2"), [("Renata", None, "passagem", "media")])

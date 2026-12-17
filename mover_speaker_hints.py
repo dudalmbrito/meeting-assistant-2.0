@@ -274,6 +274,66 @@ GREETED_GROUPS = {
 }
 # The greeting that closes A's speech and the one that opens B's.
 GREETING_OPENING = 150
+# Farewells, exchanged the same way: "Tchau, Daniel." / "Valeu, Ana, até mais."
+FAREWELL = re.compile(
+    r"(?<![\w'’])(?:obrigad[oa] e até (?:logo|mais|a próxima)|tchau|valeu|até mais|até a próxima"
+    r"|até logo|um abraço|abraço|bye|goodbye|good bye|see you|take care|cheers)"
+    r"(?![\w'’])[ \t]*,?[ \t]*",
+    re.IGNORECASE,
+)
+
+# Identification on a call, at the start of the speaker's own speech:
+# "Alô, aqui é a Renata, da Voz das Mulheres", "Quem fala é o Pedro",
+# "Renata falando", "Laura here.", "Hi, it's Mary from finance".
+CALL_LEAD = re.compile(
+    r"(?:(?i:alô|alo|oi|olá|ola|bom dia|boa tarde|boa noite|hi|hello|hey|good morning"
+    r"|good afternoon|good evening|pessoal|gente|everyone|everybody|all|ok|okay|tudo bem)"
+    r"[,.!?]*\s+)*"
+)
+CALL_BEFORE = re.compile(
+    r"(?i:(?:aqui\s+)?quem fala é(?:\s+(?:o|a))?|aqui é(?:\s+(?:o|a))?|it's|it’s|it is)\s+"
+)
+# What must follow the name for each cue.
+CALL_AFTER = {
+    "aqui é": re.compile(r"\s*,?\s+(?i:falando)(?![\w'’])|\s*,\s*(?:da|do|de|das|dos)\s"),
+    "it's": re.compile(r"\s+(?i:from)\s"),
+    "quem fala é": re.compile(r"(?=[\s,.!?…]|$)"),
+}
+NAME_FIRST_AFTER = re.compile(r"\s*,?\s+(?i:falando)(?![\w'’])|\s+(?i:here)\s*[.!,]")
+# Capitalized words that are never who is on the line.
+NOT_CALLERS = {
+    "zoom", "teams", "google", "meet", "microsoft", "skype", "whatsapp", "apple",
+    "samsung", "alexa", "siri", "crown", "brasil", "nobody", "somebody", "someone",
+    "anyone", "everything", "nothing", "same", "me", "us", "you", "we", "all",
+    "lugar", "aqui",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december", "today", "tomorrow",
+    "segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo",
+    "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
+    "setembro", "outubro", "novembro", "dezembro", "hoje", "amanhã",
+}
+LOWER_CALL = re.compile(
+    r"(?:aqui\s+)?quem fala é(?:\s+(?:o|a))?\s+(?P<name>[a-zß-öø-ÿ][a-zß-öø-ÿ'’-]*[a-zß-öø-ÿ])"
+    r"(?=\s*[,.;!?…]|\s*$)",
+    re.IGNORECASE,
+)
+CALL_OPENING = 60
+
+# The speaker talks about X in the third person: X is not this speaker.
+REFERENCES = (
+    (re.compile(r"(?<![\w'’])(?i:como|conforme)\s+(?:(?i:o|a)\s+)?"),
+     re.compile(r"\s+(?i:disse|falou|comentou|colocou|mencionou|explicou|lembrou)(?![\w'’])")),
+    (re.compile(r"(?<![\w'’])(?i:concordo)\s+(?:(?i:plenamente|totalmente)\s+)?(?i:com)\s+(?:(?i:o|a)\s+)?"), None),
+    (re.compile(r"(?<![\w'’])(?i:o que)\s+(?:(?i:o|a)\s+)?"),
+     re.compile(r"\s+(?i:falou|disse|colocou|comentou)(?![\w'’])")),
+    (re.compile(r"(?<![\w'’])(?i:fala)\s+(?i:d[oa])\s+"), None),
+    (re.compile(r"(?<![\w'’])(?i:as)\s+"),
+     re.compile(r"\s+(?i:said|mentioned|noted|pointed out)(?![\w'’])")),
+    (re.compile(r"(?<![\w'’])(?i:i)\s+(?i:agree)\s+(?i:with)\s+"), None),
+    (re.compile(r"(?<![\w'’])(?i:what)\s+"), re.compile(r"\s+(?i:said)(?![\w'’])")),
+    (re.compile(r"(?<![\w'’])(?i:building)\s+(?i:on)\s+"), re.compile(r"['’]s\s+(?i:point)(?![\w'’])")),
+)
 
 
 # Lowercase transcripts: common English and Portuguese words that follow
@@ -908,11 +968,58 @@ def roll_call(all_blocks, index):
     return window_suggestion(name, "chamada", win, cue.start("call"), end)
 
 
-def greeted(text, *, before=None):
+def identifications(block, lowercase=False):
+    """Names the speaker gives themself at the start of their speech on a call."""
+    text = block["text"]
+    lead = CALL_LEAD.match(text).end()
+    if lead > CALL_OPENING:
+        return []
+    found = []
+    cue = CALL_BEFORE.match(text, lead)
+    if cue:
+        word = cue.group().casefold()
+        key = "aqui é" if word.startswith("aqui é") else "it's" if word.startswith("it") else "quem fala é"
+        name, end = person(text, cue.end())
+        if name and CALL_AFTER[key].match(text, end):
+            found.append((name, cue.start(), end))
+        elif lowercase and key == "quem fala é":
+            low = LOWER_CALL.match(text, lead)
+            name = low and lowercase_name(low["name"])
+            if name:
+                found.append((name, low.start(), low.end("name")))
+    else:
+        name, end = person(text, lead)
+        if name and NAME_FIRST_AFTER.match(text, end):
+            found.append((name, lead, end))
+    items = []
+    for name, start, end in found:
+        if folded(name)[0] in NOT_CALLERS | NOT_NAMES:
+            continue
+        if on_edge(block, end - len(name), end):
+            continue
+        items.append(suggestion(name, None, "identificacao", block, start, end, confidence="media"))
+    return [item for item in items if item]
+
+
+def references(block):
+    """[(name, quote)] for people this speaker talks about in the third person."""
+    text, found = block["text"], []
+    for before, after in REFERENCES:
+        for cue in before.finditer(text):
+            name, end = person(text, cue.end())
+            if name and name.endswith(("'s", "’s")):
+                name, end = name[:-2], end - 2
+            if not name or (after and not after.match(text, end)):
+                continue
+            found.append((name, quote_around(text, cue.start(), end)))
+    return found
+
+
+def greeted(text, *, before=None, cue_pattern=GREETING):
     """[(name, greeting start, name end)] for greetings to one person in text,
     starting before the position given."""
     found = []
-    for cue in GREETING.finditer(text):
+    for cue in cue_pattern.finditer(text):
         if before is not None and cue.start() >= before:
             break
         start = EPITHETS.match(text, cue.end()).end()
@@ -932,8 +1039,8 @@ def one_person(found):
     return max(found, key=lambda item: len(item[0]))
 
 
-def greetings(all_blocks, index):
-    """[(speaker, suggestion), ...] from a crossed greeting exchange.
+def greetings(all_blocks, index, cue_pattern=GREETING, kind="cumprimento"):
+    """[(speaker, suggestion), ...] from a crossed greeting (or farewell) exchange.
 
     The previous speaker A closes their speech greeting X, and this eligible
     block of B opens greeting Y: B may be X and A may be Y."""
@@ -947,7 +1054,7 @@ def greetings(all_blocks, index):
         or not 0 <= begins - win["end_seconds"] <= HANDOVER_SECONDS
     ):
         return []
-    reply = one_person(greeted(block["text"], before=GREETING_OPENING))
+    reply = one_person(greeted(block["text"], before=GREETING_OPENING, cue_pattern=cue_pattern))
     if not reply:
         return []
     name_y, start_y, end_y = reply
@@ -957,7 +1064,7 @@ def greetings(all_blocks, index):
     text = win["text"]
     calls = [
         (name, start, end)
-        for name, start, end in greeted(text)
+        for name, start, end in greeted(text, cue_pattern=cue_pattern)
         if closes_speech(text, end)
     ]
     call = one_person(calls)
@@ -971,8 +1078,8 @@ def greetings(all_blocks, index):
         return []
     own = {"text": block["text"], "parts": [(block, 0)]}
     items = [
-        (block["speaker_id"], window_suggestion(name_x, "cumprimento", win, start_x, end_x)),
-        (win["caller"], window_suggestion(name_y, "cumprimento", own, start_y, end_y)),
+        (block["speaker_id"], window_suggestion(name_x, kind, win, start_x, end_x)),
+        (win["caller"], window_suggestion(name_y, kind, own, start_y, end_y)),
     ]
     return [(speaker, item) for speaker, item in items if item]
 
@@ -1064,19 +1171,23 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor, greeting, calls = {}, {}, {}, []
+    found, floor, calls, mentioned = {}, {}, [], {}
+    exchanges = {"cumprimento": {}, "despedida": {}}
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
             continue
         found.setdefault(block["speaker_id"], []).extend(
-            introductions(all_blocks, index, lowercase)
+            introductions(all_blocks, index, lowercase) + identifications(block, lowercase)
         )
+        mentioned.setdefault(block["speaker_id"], []).extend(references(block))
         floor.setdefault(block["speaker_id"], []).extend(handovers(all_blocks, index))
         thanked, item = thanks(all_blocks, index)
         if item:
             floor.setdefault(thanked, []).append(item)
         for speaker, item in greetings(all_blocks, index):
-            greeting.setdefault(speaker, []).append(item)
+            exchanges["cumprimento"].setdefault(speaker, []).append(item)
+        for speaker, item in greetings(all_blocks, index, FAREWELL, "despedida"):
+            exchanges["despedida"].setdefault(speaker, []).append(item)
         item = roll_call(all_blocks, index)
         if item:
             calls.append((block["speaker_id"], item))
@@ -1090,11 +1201,26 @@ def speaker_suggestions(turns):
         found.setdefault(speaker, []).extend(kept)
         if clash:
             conflicts.append({"type": "passagem", "value": clash, "speakers": [speaker]})
-    for speaker, items in greeting.items():
-        kept, clash = greeting_names(items, found.get(speaker, []))
-        found.setdefault(speaker, []).extend(kept)
-        if clash:
-            conflicts.append({"type": "cumprimento", "value": clash, "speakers": [speaker]})
+    for kind, greeting in exchanges.items():
+        for speaker, items in greeting.items():
+            kept, clash = greeting_names(items, found.get(speaker, []))
+            found.setdefault(speaker, []).extend(kept)
+            if clash:
+                conflicts.append({"type": kind, "value": clash, "speakers": [speaker]})
+    found = {speaker: deduplicated(items) for speaker, items in found.items()}
+
+    # Talking about X in the third person rules X out for this speaker.
+    for speaker, refs in mentioned.items():
+        for name, quote in refs:
+            dropped = False
+            for item in found.get(speaker, []):
+                if item["name"] and same_person(item["name"], name):
+                    item["name"] = None
+                    dropped = True
+            if dropped:
+                conflicts.append(
+                    {"type": "referencia", "value": name, "speakers": [speaker], "quote": quote}
+                )
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
     for field, kind in (("name", "nome"), ("role", "papel")):
