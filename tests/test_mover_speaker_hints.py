@@ -1056,3 +1056,106 @@ class ChineseCuesTest(unittest.TestCase):
     def test_reference_never_creates(self):
         self.assertEqual(speaker_suggestions([turn(1, "s1", "刚才王总说预算不够。", 1)]),
                          {"suggestions": {}, "conflicts": []})
+
+
+def ask(call, reply, *, start, asker="s1", answerer="s2", gap=2):
+    return [turn(start, asker, call, start, end=start + 3), turn(start + 1, answerer, reply, start + 3 + gap, end=start + 8 + gap)]
+
+
+class VocativeQuestionTest(unittest.TestCase):
+    def test_one_question_names_nobody(self):
+        turns = ask("Renata, você concorda com o prazo?", "Sim, concordo.", start=10)
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_two_questions_to_the_same_person_are_low(self):
+        for first, second in (
+            ("Renata, você concorda com o prazo?", "E o orçamento, Renata?"),
+            ("Laura, do you agree?", "And the budget, Laura?"),
+        ):
+            with self.subTest(first=first):
+                turns = ask(first, "Sim, concordo. Acho que dá.", start=10) + ask(second, "Well, I think it works.", start=40)
+                self.assertEqual(only(speaker_suggestions(turns), "s2"),
+                                 [(first.split(",")[0], None, "pergunta", "baixa")])
+
+    def test_question_confirms_another_cue(self):
+        turns = [
+            turn(1, "s2", "Era isso que eu tinha.", 1, end=5),
+            turn(2, "s1", "Obrigado, Renata. Agora outra coisa. Renata, você pode mandar o relatório?", 6, end=10),
+            turn(3, "s2", "Sim, mando hoje.", 11, end=13),
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Renata", None, "agradecimento", "alta")])
+        self.assertIn("Renata, você pode mandar", result["suggestions"]["s2"][0]["question_quote"])
+
+    def test_questions_that_name_nobody(self):
+        for call, reply, gap in (
+            ("Renata e Paulo, vocês concordam?", "Sim.", 2),          # two people
+            ("Laura and David, do you agree?", "Yes.", 2),            # two people
+            ("Renata, você concorda?", "Sim.", 15),                    # too late
+            ("Renata, você concorda?", "Eu queria falar de outra coisa.", 2),  # no answer word
+            ("Como disse a Renata, o prazo é curto.", "Sim.", 2),     # not a question
+            ("Renata disse isso ontem?", "Não.", 2),                   # no vocative comma
+            ("Presidente, posso falar?", "Sim.", 2),                   # a title
+        ):
+            with self.subTest(call=call):
+                turns = ask(call, reply, start=10, gap=gap) + ask(call, reply, start=40, gap=gap)
+                self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_questions_to_two_different_names_name_nobody(self):
+        turns = ask("Renata, você concorda?", "Sim.", start=10) + ask("Paulo, e você?", "Sim.", start=40)
+        turns += ask("Renata, e agora?", "Sim.", start=70) + ask("Paulo, e agora?", "Não.", start=100)
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+
+class GenderTest(unittest.TestCase):
+    FEMININE = "Muito obrigada. Eu estou cansada, mas fiquei preocupada com isso. Eu mesma vi."
+    MASCULINE = "Muito obrigado. Eu estou cansado, mas fiquei preocupado com isso. Eu mesmo vi."
+
+    def handover(self, call, reply):
+        return [turn(1, "s1", call, 10, end=12), turn(2, "s2", reply, 13, end=30)]
+
+    def test_matching_gender_keeps_the_suggestion(self):
+        result = speaker_suggestions(self.handover("Passo a palavra à Dra. Renata.", self.FEMININE))
+        (item,) = result["suggestions"]["s2"]
+        self.assertEqual((item["name"], item["confidence"]), ("Renata", "media"))
+        self.assertNotIn("gender_mismatch", item)
+
+    def test_mismatch_lowers_but_keeps_the_suggestion(self):
+        for call, reply in (
+            ("Passo a palavra à Dra. Renata.", self.MASCULINE),
+            ("Passo a palavra ao Sr. Antônio.", self.FEMININE),
+            ("Com a palavra, o senhor Gustavo.", self.FEMININE),
+        ):
+            with self.subTest(call=call):
+                (item,) = speaker_suggestions(self.handover(call, reply))["suggestions"]["s2"]
+                self.assertEqual(item["confidence"], "media")
+                self.assertTrue(item["gender_mismatch"])
+
+    def test_high_confidence_drops_to_medium(self):
+        turns = self.handover("Passo a palavra à Renata.", self.MASCULINE)
+        turns.append(turn(3, "s1", "Muito obrigado, Renata.", 31))
+        (item,) = speaker_suggestions(turns)["suggestions"]["s2"]
+        self.assertEqual((item["kind"], item["confidence"], item["gender_mismatch"]), ("passagem", "media", True))
+
+    def test_gender_is_not_known_without_enough_forms(self):
+        for reply in (
+            "Muito obrigado. Estou cansado.",                       # only 2 forms
+            "Obrigado. Estou cansada. Fiquei preocupada. Eu mesma.",  # forms disagree
+            "Thank you, I am tired.",                                 # not Portuguese
+        ):
+            with self.subTest(reply=reply):
+                (item,) = speaker_suggestions(self.handover("Passo a palavra à Dra. Renata.", reply))["suggestions"]["s2"]
+                self.assertNotIn("gender_mismatch", item)
+
+    def test_name_alone_says_nothing_about_gender(self):
+        # No article or title before the name: the name is never used to guess.
+        (item,) = speaker_suggestions(self.handover("Renata, a palavra é sua.", self.MASCULINE))["suggestions"]["s2"]
+        self.assertNotIn("gender_mismatch", item)
+
+    def test_preposition_a_after_palavra_is_not_an_article(self):
+        (item,) = speaker_suggestions(self.handover("Concedo a palavra a Antônio.", self.MASCULINE))["suggestions"]["s2"]
+        self.assertNotIn("gender_mismatch", item)
+
+    def test_gender_never_creates_a_suggestion(self):
+        self.assertEqual(speaker_suggestions([turn(1, "s1", self.FEMININE, 1)]),
+                         {"suggestions": {}, "conflicts": []})

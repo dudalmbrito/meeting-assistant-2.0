@@ -207,7 +207,7 @@ NOT_PEOPLE = {
     )
 }
 # "Renata e Silvia": two people.
-AND_NAME = re.compile(r"\s+e\s+(?:" + TITLE + r"\s+)*[A-ZÀ-ÖØ-Þ]")
+AND_NAME = re.compile(r"\s+(?:e|and)\s+(?:" + TITLE + r"\s+)*[A-ZÀ-ÖØ-Þ]")
 # Sentences that may follow a handover: "Seja bem-vinda.", "Por favor."
 COURTESY = re.compile(
     r"(?i:seja bem[- ]vind[oa]s?|bem[- ]vind[oa]s?|por favor|fique à vontade"
@@ -1381,12 +1381,186 @@ def zh_references(text):
                 found.append((name, quote_around(text, cue.start(), end)))
     return found
 
+# ---------------------------------------------------------------------------
+# Questions with a vocative: "Renata, você concorda?" or "…, Renata?" closing
+# a speech, and the next speaker answers within QUESTION_SECONDS starting
+# with an answer word. Low confidence: shown only when the same name goes to
+# the same speaker QUESTION_MANY times, or when it confirms another cue.
+
+QUESTION_SECONDS = 10
+QUESTION_MANY = 2
+SENTENCES = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-ÖØ-Þ¿¡])")
+VOCATIVE_LEAD = re.compile(r"(?:(?i:e|então|bom|ok|and|so)[,]?\s+)?")
+VOCATIVE_TAIL = re.compile(r",\s*(?:" + TITLE + r"\s+)*(?=[A-ZÀ-ÖØ-Þ][^,?]*\?\s*$)")
+ANSWER = re.compile(
+    r"\s*(?i:sim|não|nao|concordo|então|olha|acho que|é|bom|yes|no|i think|well|sure|so)(?![\w'’])"
+)
+
+
+def vocative(text):
+    """The one person a question closing text is addressed to, or None."""
+    text = text.rstrip()
+    if not text.endswith("?"):
+        return None
+    sentence = SENTENCES.split(text)[-1]
+    offset = len(text) - len(sentence)
+    found = []
+    lead = VOCATIVE_LEAD.match(sentence).end()
+    name, end = person(sentence, lead)
+    if name and re.match(r"\s*,", sentence[end:]):
+        found.append((name, offset + lead, offset + end))
+    for cue in VOCATIVE_TAIL.finditer(sentence):
+        name, end = person(sentence, cue.end())
+        if name and re.fullmatch(r"\s*\?\s*", sentence[end:]):
+            found.append((name, offset + cue.start(), offset + end))
+    return one_person(found)
+
+
+def question(all_blocks, index):
+    """The vocative-question suggestion for this eligible block's speaker."""
+    block = all_blocks[index]
+    if not ANSWER.match(block["text"]) or mostly_cjk(block["text"]):
+        return None
+    win = window(all_blocks, index)
+    begins = block["start_seconds"]
+    if (
+        not win
+        or win["end_seconds"] is None
+        or begins is None
+        or not 0 <= begins - win["end_seconds"] <= QUESTION_SECONDS
+    ):
+        return None
+    found = vocative(win["text"])
+    if not found:
+        return None
+    name, start, end = found
+    if folded(name)[0] in NOT_NAMES:
+        return None
+    name_start = win["text"].rindex(name, start, end)
+    if not trusted(win, name_start, name_start + len(name)):
+        return None
+    item = window_suggestion(name, "pergunta", win, start, end)
+    if item:
+        item["confidence"] = "baixa"
+    return item
+
+
+def questions_into(found, asked):
+    """Add repeated vocative questions; let one confirm another cue."""
+    for speaker, items in asked.items():
+        groups = []
+        for item in items:
+            for group in groups:
+                if same_person(group[0]["name"], item["name"]):
+                    group.append(item)
+                    break
+            else:
+                groups.append([item])
+        own = found.setdefault(speaker, [])
+        for group in groups:
+            same = [i for i in own if i["name"] and same_person(i["name"], group[0]["name"])]
+            if same:
+                for other in same:
+                    if other["confidence"] == "media":
+                        other["confidence"] = "alta"
+                    other.setdefault("question_quote", group[0]["quote"])
+                continue
+            if any(i["name"] for i in own) or len(groups) > 1:
+                continue
+            if len(group) >= QUESTION_MANY:
+                best = dict(max(group, key=lambda i: len(i["name"])))
+                best["segment_ids"] = list(dict.fromkeys(x for i in group for x in i["segment_ids"]))
+                own.append(best)
+
+
+# ---------------------------------------------------------------------------
+# Grammatical gender in Portuguese: never creates or removes a suggestion.
+# (8) The speaker's own first-person forms ("obrigada", "estou cansada",
+# "eu mesma"): a gender when GENDER_MIN agree and none disagrees.
+# (9) The article or title used when calling the name ("a Dra. Renata",
+# "ao Antônio"). When both are known and differ, the suggestion drops to
+# medium and is marked so the user checks it by listening.
+
+GENDER_MIN = 3
+GENDER_STEMS = (
+    "cansad|preocupad|formad|pront|convidad|encarregad|acostumad|animad|emocionad|honrad"
+    "|satisfeit|surpres|chatead|nervos|ansios|agradecid|interessad|curios|sozinh|casad"
+    "|aposentad|lesionad|acidentad|afastad|demitid|contratad|nascid|criad|obrigad|apaixonad"
+    "|decepcionad|assustad|ocupad|atrasad|perdid|confus|sentad|conectad|tranquil"
+)
+FIRST_PERSON = (
+    re.compile(r"(?<![\w])(?i:obrigad)(?P<g>[oa])s?(?![\w])"),
+    re.compile(r"(?<![\w])(?i:eu\s+mesm)(?P<g>[oa])(?![\w])"),
+    re.compile(
+        r"(?<![\w])(?i:estou|tô|to|estava|estive|fiquei|fico|sou|fui|ando|me sinto|me senti|me sentia)"
+        r"\s+(?:(?i:muito|bem|super|tão|meio)\s+)?(?i:" + GENDER_STEMS + r")(?P<g>[oa])(?![\w])"
+    ),
+)
+FEMININE = {"a", "à", "da", "na", "pela", "dona", "sra", "senhora", "dra", "doutora", "deputada",
+            "professora", "vereadora", "senadora", "ministra", "presidenta", "querida", "cara", "prezada"}
+MASCULINE = {"o", "ao", "do", "no", "pelo", "seu", "sr", "senhor", "dr", "doutor", "deputado",
+             "professor", "vereador", "senador", "ministro", "querido", "caro", "prezado"}
+NEUTRAL_TITLES = {"presidente", "craque", "excelência"}
+
+
+def own_gender(texts):
+    """'f' or 'm' from the speaker's own first-person forms, or None."""
+    counts = {"a": 0, "o": 0}
+    for text in texts:
+        if mostly_cjk(text):
+            continue
+        for pattern in FIRST_PERSON:
+            for match in pattern.finditer(text):
+                counts[match["g"].lower()] += 1
+    if counts["a"] >= GENDER_MIN and not counts["o"]:
+        return "f"
+    if counts["o"] >= GENDER_MIN and not counts["a"]:
+        return "m"
+    return None
+
+
+def address_gender(quote, name):
+    """'f' or 'm' from the article or title right before name in quote."""
+    where = quote.rfind(name)
+    if where <= 0:
+        return None
+    words = re.findall(r"[^\W\d_]+\.?", quote[:where])[-3:]
+    for index in range(len(words) - 1, -1, -1):
+        word = words[index].rstrip(".").casefold()
+        if word == "a" and index > 0 and words[index - 1].casefold() in ("palavra", "passo", "concedo"):
+            return None
+        if word in FEMININE:
+            return "f"
+        if word in MASCULINE:
+            return "m"
+        if word not in NEUTRAL_TITLES:
+            return None
+    return None
+
+
+def check_gender(found, all_blocks):
+    texts = {}
+    for block in all_blocks:
+        if block["eligible"]:
+            texts.setdefault(block["speaker_id"], []).append(block["text"])
+    for speaker, items in found.items():
+        own = own_gender(texts.get(speaker, []))
+        if not own:
+            continue
+        for item in items:
+            if not item["name"]:
+                continue
+            called = address_gender(item["quote"], item["name"])
+            if called and called != own:
+                item["confidence"] = "media"
+                item["gender_mismatch"] = True
+
 
 def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor, calls, mentioned = {}, {}, [], {}
+    found, floor, calls, mentioned, asked = {}, {}, [], {}, {}
     exchanges = {"cumprimento": {}, "despedida": {}}
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
@@ -1406,6 +1580,9 @@ def speaker_suggestions(turns):
         item = roll_call(all_blocks, index)
         if item:
             calls.append((block["speaker_id"], item))
+        item = question(all_blocks, index)
+        if item:
+            asked.setdefault(block["speaker_id"], []).append(item)
     for speaker, item in calls:
         if len(calls) >= ROLL_CALL_MANY:
             item["confidence"] = "alta"
@@ -1422,6 +1599,7 @@ def speaker_suggestions(turns):
             found.setdefault(speaker, []).extend(kept)
             if clash:
                 conflicts.append({"type": kind, "value": clash, "speakers": [speaker]})
+    questions_into(found, asked)
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
     # Talking about X in the third person rules X out for this speaker.
@@ -1461,6 +1639,7 @@ def speaker_suggestions(turns):
                     ):
                         item[field] = None
         found = {speaker: deduplicated(items) for speaker, items in found.items()}
+    check_gender(found, all_blocks)
     return {
         "suggestions": {speaker: items for speaker, items in sorted(found.items()) if items},
         "conflicts": conflicts,
