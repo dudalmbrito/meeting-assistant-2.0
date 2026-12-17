@@ -4,15 +4,20 @@ A interface FastAPI de Leonardo continua em `web.py`. Neste ramo experimental, o
 
 ## Executar no Windows
 
+Coloque este repositório e o checkout MOVER (`MeetingAssistant`) lado a lado, em qualquer disco, e rode `run_web.bat`. Se o MOVER estiver em outro lugar, informe a pasta de uma destas formas (a primeira encontrada vale):
+
+1. variável de ambiente `MOVER_ROOT`;
+2. chave `"mover_root"` no `config.json` (caminho absoluto ou relativo a esta pasta, por exemplo `"../MeetingAssistant"`);
+3. padrão: a pasta irmã `..\MeetingAssistant`.
+
+`run_web.bat` usa o Python de `%MOVER_ROOT%\.venv-diarization`; defina `MOVER_PYTHON` para apontar outro interpretador. Equivalente manual no PowerShell, a partir desta pasta:
+
 ```powershell
-Set-Location 'D:\MeetingAssistant-2.0'
-
-$env:MOVER_ROOT = 'D:\MeetingAssistant'
-
+$env:MOVER_ROOT = (Resolve-Path ..\MeetingAssistant).Path
 & "$env:MOVER_ROOT\.venv-diarization\Scripts\python.exe" -B .\web.py
 ```
 
-Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automaticamente. `run_web.bat` usa o mesmo ambiente. `config.json` controla a porta, diretório de saída, idioma da ata e parâmetros de captura. A seleção dos modelos e o perfil final não vêm do arquivo legado. O launcher não instala pacotes.
+Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automaticamente. `config.json` controla a porta, diretório de saída, idioma da ata e parâmetros de captura. A seleção dos modelos e o perfil final não vêm do arquivo legado. O launcher não instala pacotes.
 
 - **Abrir áudio** gera transcrição, atribuição anônima e ata. O histórico e os arquivos de texto, Markdown e JSON permanecem disponíveis.
 - **Microfone** depende de `sounddevice` no ambiente escolhido, além de um dispositivo de entrada. A transcrição ao vivo é provisória. Ao parar, o áudio gravado passa pelo processamento final. O microfone aguarda validação em um ambiente com essa dependência.
