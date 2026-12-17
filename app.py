@@ -496,6 +496,18 @@ def local_minutes_check():
     return runtime_status()
 
 
+QUOTE_LIMIT = 400
+
+
+def short_quote(text):
+    """Keep the evidence list readable. The full quote stays in the JSON."""
+    text = " ".join(text.split())
+    if len(text) <= QUOTE_LIMIT:
+        return text
+    cut = text.rfind(" ", 0, QUOTE_LIMIT)
+    return text[: cut if cut > QUOTE_LIMIT // 2 else QUOTE_LIMIT].rstrip() + " …"
+
+
 def render_md(ata, lang, meta):
     L = LABELS.get(lang, LABELS["português"])
     def esc(value):
@@ -539,12 +551,16 @@ def render_md(ata, lang, meta):
     md += [f"- {p}" for p in ata["pendencias"]] or ["—"]
     if ata.get("evidence_timestamps"):
         md += ["", f"## {extra[3]}"]
+        seen = set()
         for item in ata.get("structured_items", []):
             for cite in item["evidence"]:
                 identifier = cite["segment_id"]
+                if (identifier, cite["quote"]) in seen:
+                    continue
+                seen.add((identifier, cite["quote"]))
                 bounds = ata["evidence_timestamps"].get(identifier)
                 stamp = f" [{bounds[0]:.2f}–{bounds[1]:.2f} s]" if bounds and None not in bounds else ""
-                md.append(f"- {identifier}{stamp} — {cite['quote']}")
+                md.append(f"- {identifier}{stamp} — {short_quote(cite['quote'])}")
     return "\n".join(md) + "\n"
 
 

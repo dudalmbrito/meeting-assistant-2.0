@@ -1,6 +1,7 @@
 """Provisional E11-D minutes with explicit model selection and context limits."""
 
 import argparse
+import math
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,6 +21,18 @@ from mover_topic_labels import topic_labels
 
 ARCHITECTURE = "mover-e11-d-v1"
 LONG = "mover-e11-d-sequential-unvalidated-v1"
+GROUPED = "mover-e11-d-grouped-v1"
+# Each extraction call still returns at most six findings. A long transcript
+# that fits one context is split into a few contiguous groups instead, so a
+# 25-minute hearing gets several calls of six findings, not six in total.
+GROUP_CHARS = 6000
+MAX_GROUPS = 6
+ROLE_ACTIONS = (
+    "An instruction that assigns future work to a participant by name or role, "
+    "such as 'you will', 'you are going to' or 'as the designer, you', is an action. "
+    "List it in actions with that name or role, copied from the evidence, as owner, "
+    "even when a related decision is also listed."
+)
 SEED = 42
 TEMPERATURE = 0.1
 LIMIT = 16
@@ -99,9 +112,27 @@ class ContextExceeded(ValueError):
     """Single-context extraction is too large."""
 
 
-def single_plan(rows, language, work, policy, tokens):
+def extraction_groups(rows):
+    """Split the transcript into contiguous groups of similar text length."""
+    sizes = [len(row.get("text") or "") for row in rows]
+    total = sum(sizes)
+    count = min(MAX_GROUPS, len(rows), max(1, math.ceil(total / GROUP_CHARS)))
+    groups, current, done = [], [], 0
+    for ref, size in enumerate(sizes, 1):
+        boundary = total * (len(groups) + 1) / count
+        if current and len(groups) < count - 1 and done + size / 2 > boundary:
+            groups.append(current)
+            current = []
+        current.append(ref)
+        done += size
+    groups.append(current)
+    return groups
+
+
+def single_plan(rows, language, work, policy, tokens, groups=None):
     """Render and tokenize the exact E11 request without generation."""
     calls = []
+    groups = groups or [list(range(1, len(rows) + 1))]
 
     class Planner:
         def tokens(self, messages):
@@ -120,7 +151,6 @@ def single_plan(rows, language, work, policy, tokens):
             )
             return '{"items":[]}', {}
 
-    groups = [list(range(1, len(rows) + 1))]
     with TemporaryDirectory(dir=work, prefix="planning-") as folder:
         try:
             detailed_corrected(
@@ -131,6 +161,7 @@ def single_plan(rows, language, work, policy, tokens):
                 lambda _: None,
                 policy,
                 ledger_only=True,
+                instruction=ROLE_ACTIONS,
                 groups=groups,
                 allowance=6,
                 output_reserve=mover.RESERVED,
@@ -141,7 +172,7 @@ def single_plan(rows, language, work, policy, tokens):
                 or str(exc) == "Frozen extraction request no longer fits."
             ):
                 return None
-            if "Nenhum conteúdo" not in str(exc) or len(calls) != 1:
+            if "Nenhum conteúdo" not in str(exc) or len(calls) != len(groups):
                 raise
     return calls
 
@@ -169,14 +200,14 @@ def generate(server, rows, language, work, status, content_kind):
     from dataclasses import replace
 
     policy = replace(DEFAULT_POLICY, content_kind=content_kind)
-    expected = single_plan(rows, language, work, policy, server.tokens)
+    groups = extraction_groups(rows)
+    expected = single_plan(rows, language, work, policy, server.tokens, groups)
     if expected is None:
         status("Ata · reunião longa, extração sequencial experimental.")
         wrapped = SequentialServer(server, work)
         groups = None
     else:
         wrapped = BudgetServer(server, work, SEED, mover.RESERVED, expected)
-        groups = [list(range(1, len(rows) + 1))]
     ledger, _, report = detailed_corrected(
         wrapped,
         rows,
@@ -185,11 +216,16 @@ def generate(server, rows, language, work, status, content_kind):
         status,
         policy,
         ledger_only=True,
+        instruction=ROLE_ACTIONS,
         groups=groups,
         allowance=6,
         output_reserve=mover.RESERVED,
     )
-    report["minutes_architecture"] = LONG if groups is None else ARCHITECTURE
+    report["minutes_architecture"] = (
+        LONG if groups is None else ARCHITECTURE if len(groups) == 1 else GROUPED
+    )
+    if groups is not None:
+        report["extraction_groups"] = len(groups)
     report["sampling_seed"] = SEED
     if report["processed_source_spans"] < len(rows):
         report.update(status="partial", extraction_status="partial")

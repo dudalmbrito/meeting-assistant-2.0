@@ -25,6 +25,7 @@ MAX_UNBROKEN = 2 * MAX_UNITS
 MAX_LOOP_WORDS = 15
 
 WORD_ID = re.compile(r"(?P<call>.+):seg(?P<segment>\d+):word(?P<word>\d+)")
+IMPORTED = re.compile(r"import-\d+")
 SEGMENT_ID = re.compile(r"(?P<call>.+):segment(?P<segment>\d+)")
 GLOBAL_RAW = "untimed_segment_not_wholly_inside_core"
 CJK = re.compile(r"[々-〇぀-ヿ㐀-䶿一-鿿豈-﫿]")
@@ -401,6 +402,10 @@ def boundary(units, index):
     left, right = units[index - 1], units[index]
     if left["group"] != right["group"]:
         return "must"
+    if IMPORTED.match(left["id"]) and IMPORTED.match(right["id"]):
+        # Imported lines and sentences are whole written units, never decoder
+        # tokens, so the joins below do not apply between them.
+        return "may"
     if left["group"] is None and left["state"] != right["state"]:
         # Untimed words carry no speaker claim, so they can stay in sequence.
         if "no_timestamp" not in (left["state"], right["state"]):

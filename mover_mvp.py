@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -414,17 +415,98 @@ def run_audio(source, work, mid, cancel, stage, publish):
     return rows, result["audio"]["processing_duration_seconds"]
 
 
+# Speaker labels in an imported transcript. A pattern counts only when it starts
+# at least half of the lines, so an occasional "Nota: ..." is never a speaker.
+LABELS = (
+    # This app's own export: "[00:01:02] [pt] [Ana] text".
+    re.compile(
+        r"^\[(?:\d+:\d{2}:\d{2}|--:--:--)\]\s*\[[^\]]*\]\s*\[(?P<name>[^\]]*)\]\s*(?P<text>.*)$"
+    ),
+    # Brazilian parliamentary notes: "O SR. NOME (Partido - UF) - text".
+    re.compile(
+        r"^(?:O|A)\s+SRA?\.\s+(?P<name>[^\-–—(]+?)\s*(?:\((?P<extra>[^)]*)\))?\s*[-–—]\s*(?P<text>\S.*)$"
+    ),
+    # "Name: text", with a short name and no sentence punctuation.
+    re.compile(
+        r"^(?:\[\d+:\d{2}:\d{2}\]\s*)?(?P<name>[^\W\d_][^:.!?\[\]]{0,39}?)\s*:\s+(?P<text>\S.*)$"
+    ),
+)
+LOWER_PARTICLES = {"da", "das", "de", "do", "dos", "e", "von", "van", "del"}
+ABBREVIATIONS = {
+    "sr", "sra", "srta", "dr", "dra", "prof", "profa", "dep", "sen", "exmo",
+    "exma", "mr", "mrs", "ms", "st", "art", "nº", "n", "p", "pág", "etc", "vs",
+}
+SPLIT_ABOVE = 400
+
+
+def speaker_name(match):
+    name = " ".join(match["name"].split())
+    if not name or name.startswith("?"):
+        return None
+    if name.isupper():
+        name = " ".join(
+            word.lower() if word.lower() in LOWER_PARTICLES and index else word.capitalize()
+            for index, word in enumerate(name.split())
+        )
+    extra = (match.groupdict().get("extra") or "").split(".")[0].strip()
+    if extra and not any(char.isdigit() for char in extra):
+        name = f"{name} ({extra})"
+    if len(name.split()) > 8:
+        return None
+    return name
+
+
+def sentences(text):
+    """Split a long paragraph after sentence punctuation, keeping abbreviations."""
+    if len(text) <= SPLIT_ABOVE:
+        return [text]
+    pieces, start = [], 0
+    for match in re.finditer(r"[.!?…]+[\"”')]*\s+", text):
+        head = text[start : match.start()].split()
+        word = head[-1].lower().rstrip(".") if head else ""
+        following = text[match.end() : match.end() + 1]
+        if word in ABBREVIATIONS or len(word) == 1 or not following:
+            continue
+        if not (following.isupper() or following.isdigit() or following in "\"“'(¿¡"):
+            continue
+        pieces.append(text[start : match.end()].strip())
+        start = match.end()
+    pieces.append(text[start:].strip())
+    return [piece for piece in pieces if piece]
+
+
 def import_rows(lines):
-    return [
-        {
-            "segment_id": f"import-{number:06d}",
-            "text": line,
-            "speaker_id": None,
-            "speaker_state": "no_timestamp",
-        }
-        for number, line in enumerate(lines, 1)
-        if line.strip()
-    ]
+    """Rows for a pasted transcript, with speakers when the text names them."""
+    lines = [line for line in lines if line.strip()]
+    pattern = next(
+        (
+            label
+            for label in LABELS
+            if len(lines) >= 2
+            and 2 * sum(bool(label.match(line.strip())) for line in lines) >= len(lines)
+        ),
+        None,
+    )
+    rows, speaker = [], None
+    for line in lines:
+        line = line.strip()
+        match = pattern.match(line) if pattern else None
+        prefix, body = "", line
+        if match:
+            speaker = speaker_name(match)
+            prefix, body = line[: match.start("text")], match["text"]
+        pieces = sentences(body)
+        pieces[0] = prefix + pieces[0]
+        for piece in pieces:
+            rows.append(
+                {
+                    "segment_id": f"import-{len(rows) + 1:06d}",
+                    "text": piece,
+                    "speaker_id": speaker,
+                    "speaker_state": "assigned" if speaker else "no_timestamp",
+                }
+            )
+    return rows
 
 
 @contextmanager

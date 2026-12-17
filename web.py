@@ -254,6 +254,26 @@ def meeting_language(value):
 
 
 # --------------------------------------------------------------------------- Jobs
+def assembly_complete(source, display_rows):
+    """Whisper often repeats a short phrase such as "Thank you" in trailing
+    silence, and one of those copies can come back without a timestamp. That
+    loop alone does not make the transcript partial: every untimed word must be
+    part of a flagged repetition for the flag to be cleared."""
+    if source["text_assembly_complete"]:
+        return True
+    if source.get("execution_status", "success") != "success":
+        return False
+    untimed = [
+        word
+        for row in display_rows
+        for word in row.get("words", [])
+        if word["source_segment_id"].startswith("unassignable-")
+    ]
+    return bool(untimed) and all(
+        "suspected_repetition" in word.get("flags", []) for word in untimed
+    )
+
+
 class Runner:
     def __init__(self, cfg, bus):
         self.cfg = cfg
@@ -515,6 +535,7 @@ class Runner:
         turns = read_json(work / "diarization.json", {}).get("activities")
         display_rows = corrected_rows(rows, source, turns)
         lines = turn_lines(display_rows, merge=False)
+        complete = assembly_complete(source, display_rows)
         export = ("\n".join(lines) + "\n").encode("utf-8")
         transcript = self.files(mid).file("transcricao.txt")
         sidecar = self.files(mid).file("transcript.json")
@@ -530,7 +551,8 @@ class Runner:
                 "audio": source["audio"],
                 "normalization": source["normalization"],
                 "language_spans": source["language_spans"],
-                "text_assembly_complete": source["text_assembly_complete"],
+                "text_assembly_complete": complete,
+                "asr_text_assembly_complete": source["text_assembly_complete"],
                 "timestamp_complete": source.get("timestamp_complete", True),
                 "text_export_sha256": hashlib.sha256(export).hexdigest(),
             },
@@ -540,7 +562,7 @@ class Runner:
             {
                 "type": "transcript",
                 "lines": lines,
-                "partial": not source["text_assembly_complete"]
+                "partial": not complete
                 or not source.get("timestamp_complete", True),
             }
         )
