@@ -1159,3 +1159,179 @@ class GenderTest(unittest.TestCase):
     def test_gender_never_creates_a_suggestion(self):
         self.assertEqual(speaker_suggestions([turn(1, "s1", self.FEMININE, 1)]),
                          {"suggestions": {}, "conflicts": []})
+
+
+class NextPatchTest(unittest.TestCase):
+    """Names from several cues, chair calls, article-less intros,
+    unpunctuated Chinese, name-first greetings and origins after a name."""
+
+    def names(self, result, speaker):
+        return [s["name"] for s in result["suggestions"].get(speaker, [])]
+
+    # 1. One speaker, two names ---------------------------------------------
+    def test_two_names_for_one_speaker_give_a_conflict(self):
+        result = speaker_suggestions([
+            turn(1, "s3", "I'm Kiran. This is my first call with the group.", 70),
+            turn(2, "s1", "Welcome.", 75),
+            turn(3, "s3", "I'm Tomas. I was also on the call last month.", 115),
+        ])
+        self.assertNotIn("s3", result["suggestions"])
+        (conflict,) = result["conflicts"]
+        self.assertEqual((conflict["type"], conflict["value"], conflict["speakers"]),
+                         ("nomes", "Kiran / Tomas", ["s3"]))
+        self.assertEqual(len(conflict["quotes"]), 2)
+        self.assertTrue(all(q.startswith("I'm") for q in conflict["quotes"]))
+
+    def test_names_from_different_cues_also_conflict(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Passo a palavra à Renata.", 0),
+            turn(2, "s2", "Bom dia. Meu nome é Paula.", 5),
+        ])
+        self.assertNotIn("s2", result["suggestions"])
+        self.assertEqual(result["conflicts"][0]["type"], "nomes")
+
+    def test_a_single_role_stays_when_names_conflict(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "I'm Laura, the project manager.", 0),
+            turn(2, "s2", "Hello.", 5),
+            turn(3, "s1", "I'm Bia, by the way.", 10),
+        ])
+        self.assertEqual(only(result, "s1"), [(None, "Gerente de projeto", "autoapresentacao", "alta")])
+
+    def test_the_same_person_twice_is_no_conflict(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "I'm Laura.", 0),
+            turn(2, "s2", "Hello.", 5),
+            turn(3, "s1", "My name is Laura Silva.", 10),
+        ])
+        self.assertEqual(self.names(result, "s1"), ["Laura"])
+        self.assertEqual(result["conflicts"], [])
+
+    # 2. Calls of the chair ---------------------------------------------------
+    REPLY = "Presidenta, boa tarde. Quero falar sobre a pauta de hoje."
+
+    def call(self, text, reply=None, gap=3):
+        return [turn(1, "s1", text, 0), turn(2, "s2", reply or self.REPLY, 2 + gap)]
+
+    def test_call_verbs(self):
+        for text, name in (
+            ("Obrigada, deputado Reginaldo. Chamo agora o deputado Rogério Correia.", "Rogério Correia"),
+            ("Eu vou chamar o deputado Carlos Jordy.", "Carlos Jordy"),
+            ("Convido agora a deputada Erika Kokay.", "Erika Kokay"),
+            ("Próximo orador inscrito é o deputado Ivan Valente.", "Ivan Valente"),
+            ("O próximo orador inscrito, deputado Ivan Valente.".replace(",", ""), "Ivan Valente"),
+            ("A próxima oradora é a deputada Alice Portugal.", "Alice Portugal"),
+            ("A próxima inscrita é a Sandra.", "Sandra"),
+            ("Agora passa a palavra para o deputado Mauro Benevides.", "Mauro Benevides"),
+            ("Chamamos a deputada Perpétua Almeida.", "Perpétua Almeida"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(only(speaker_suggestions(self.call(text)), "s2"),
+                                 [(name, None, "passagem", "media")])
+
+    def test_call_and_thanks_give_high_confidence(self):
+        turns = self.call("Chamo agora o deputado Paulo Teixeira.") + [
+            turn(3, "s1", "Obrigada, deputado Paulo Teixeira. Chamo o deputado Ayrton.", 20)
+        ]
+        self.assertEqual(only(speaker_suggestions(turns), "s2"),
+                         [("Paulo Teixeira", None, "passagem", "alta")])
+
+    def test_announcer_after_the_call_gets_no_name(self):
+        reply = ("assumindo a presidência dos trabalhos dessas breves comunicações deputado Hildo "
+                 "Rocha vamos continuar acompanhando esta sessão")
+        self.assertEqual(speaker_suggestions(self.call("Chamo agora o deputado Ayrton Faleiro.", reply))["suggestions"], {})
+
+    def test_calls_that_give_no_name(self):
+        for text, gap in (
+            ("Convido a deputada Alice Portugal, ou desculpa, Perpétua Almeida.", 3),  # self-correction
+            ("Chamo a atenção de todos para o horário.", 3),                           # no name
+            ("Chamo a Comissão de Saúde a se manifestar.", 3),                         # not a person
+            ("Chamo agora o deputado Ivan Valente.", 45),                              # answer too late
+            ("Chamo o deputado Ivan Valente e depois a deputada Erika Kokay.", 3),     # two people
+            ("Chamo o deputado Ivan Valente. " + "Antes disso, quero lembrar a todos das regras. " * 8, 3),
+        ):
+            with self.subTest(text=text[:50]):
+                self.assertEqual(speaker_suggestions(self.call(text, gap=gap))["suggestions"], {})
+
+    def test_origin_is_cut_from_a_called_name(self):
+        for text, name in (
+            ("Agora convido a deputada Maria do Rosário do Rio Grande do Sul.", "Maria do Rosário"),
+            ("Passo a palavra ao deputado Gervásio Maia da Paraíba.", "Gervásio Maia"),
+            ("Passo a palavra ao deputado Vicentinho de São Paulo.", "Vicentinho de São Paulo"),  # one name word
+            ("Passo a palavra à Ana Maria de Souza.", "Ana Maria de Souza"),                      # not a state
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.names(speaker_suggestions(self.call(text)), "s2"), [name])
+
+    # 3. "Eu sou X" without article ---------------------------------------------
+    def test_article_less_introductions(self):
+        for text, expected in (
+            ("Bom dia. Eu sou Fabrício Rocha, eu sou jornalista, apresentador da TV Câmara.",
+             [("Fabrício Rocha", None, "autoapresentacao", "alta")]),
+            ("Sou Ana, relatora desta comissão.", [("Ana", "Relatora", "autoapresentacao", "alta")]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(only(speaker_suggestions([turn(1, "s1", text, 0)]), "s1"), expected)
+
+    def test_article_less_words_that_are_no_names(self):
+        for text in (
+            "Eu sou Jornalista há vinte anos.",
+            "Eu sou Professor da universidade.",
+            "eu sou jornalista e apresentador.",
+            "Eu sou Flamengo desde criança.",
+            "Sou Paulista, de Campinas.",
+            "Eu sou Presidente desta comissão.",
+        ):
+            with self.subTest(text=text):
+                names = [s["name"] for s in speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"].get("s1", [])]
+                self.assertEqual([n for n in names if n], [])
+
+    # 4. Chinese without punctuation ---------------------------------------------
+    def test_unpunctuated_chinese_names(self):
+        for text, name in (
+            ("大家好我叫周子涵来自深圳研发部门", "周子涵"),
+            ("我是王明在北京工作", "王明"),
+            ("本人李娜负责测试", "李娜"),
+            ("我叫张伟今天给大家分享", "张伟"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.names(speaker_suggestions([turn(1, "s1", text, 0)]), "s1"), [name])
+
+    def test_unpunctuated_chinese_without_a_name(self):
+        for text in ("我是说来自深圳的方案", "我是从深圳来的", "我叫来自深圳", "我是负责测试的"):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"], {})
+
+    # 5. Name before the greeting ------------------------------------------------
+    def test_name_first_greeting_in_the_call(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Conosco o Marcelo Aragão, do Tribunal de Contas. Marcelo, tudo bem? Bom dia.", 0),
+            turn(2, "s2", "Como vai? Bom dia. Bom dia, Fabrício. Prazer estar aqui.", 4),
+        ])
+        self.assertEqual(only(result, "s2"), [("Marcelo", None, "cumprimento", "media")])
+        self.assertEqual(only(result, "s1"), [("Fabrício", None, "cumprimento", "media")])
+
+    def test_name_first_greeting_in_the_reply(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Vamos ouvir a Sandra. Bom dia, Sandra.", 0),
+            turn(2, "s2", "Fabrício, bom dia. Obrigada pelo convite.", 4),
+        ])
+        self.assertEqual(self.names(result, "s2"), ["Sandra"])
+        self.assertEqual(self.names(result, "s1"), ["Fabrício"])
+
+    def test_reply_greeting_several_people_names_only_the_replier(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Representa o Ministério Público. Sandra, muito bem-vinda aqui. Bom dia.", 0),
+            turn(2, "s2", "Bom dia, deputada Carmen Zanotto, deputado Roberto Lucena, que preside. Obrigada.", 4),
+        ])
+        self.assertEqual(self.names(result, "s2"), ["Sandra"])
+        self.assertNotIn("s1", result["suggestions"])
+
+    def test_name_first_greeting_needs_a_person(self):
+        for call in ("Gente, bom dia.", "Presidente, bom dia.", "Brasil, bom dia."):
+            with self.subTest(call=call):
+                result = speaker_suggestions([
+                    turn(1, "s1", "Começamos agora. " + call, 0),
+                    turn(2, "s2", "Bom dia, Fabrício.", 4),
+                ])
+                self.assertNotIn("s2", result["suggestions"])

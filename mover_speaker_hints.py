@@ -108,6 +108,34 @@ NAME_INTRO = re.compile(
     r"|meu nome é|me chamo)\s+",
     re.IGNORECASE,
 )
+# "Eu sou Fabrício Rocha", "Sou Ana": no article, so the word after "sou"
+# must be a capitalized name outside SOU_NOT_NAMES ("Sou Jornalista",
+# "eu sou Flamengo", "sou Paulista" are no names).
+SOU_INTRO = re.compile(r"(?<![\w'’])(?i:(?:eu\s+)?sou)\s+(?=[A-ZÀ-ÖØ-Þ])")
+SOU_NOT_NAMES = {
+    "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c)).casefold()
+    for word in """
+    jornalista apresentador apresentadora repórter reporter radialista advogado advogada
+    engenheiro engenheira médico médica enfermeiro enfermeira estudante aluno aluna
+    servidor servidora funcionário funcionária empresário empresária economista
+    contador contadora técnico técnica analista consultor consultora assessor assessora
+    pesquisador pesquisadora cientista policial delegado delegada juiz juíza promotor
+    promotora procurador procuradora auditor auditora fiscal militar bombeiro padre
+    pastor pastora agricultor agricultora produtor produtora trabalhador trabalhadora
+    sindicalista vereador vereadora prefeito prefeita governador governadora senador
+    senadora candidato candidata líder membro integrante representante cidadão cidadã
+    brasileiro brasileira paulista carioca mineiro mineira gaúcho gaúcha baiano baiana
+    nordestino nordestina paraense goiano goiana capixaba cearense pernambucano
+    pernambucana paraibano paraibana amazonense catarinense paranaense maranhense
+    piauiense potiguar alagoano alagoana sergipano sergipana tocantinense
+    cristão cristã católico católica evangélico evangélica espírita
+    flamengo corinthians palmeiras vasco fluminense botafogo grêmio gremio internacional
+    cruzeiro atlético santos são sport bahia vitória fortaleza
+    deus mãe pai filho filha avô avó tio tia mulher homem negro negra branco branca
+    favorável contrário contrária autor autora dono dona sócio sócia fã eu ele ela
+    """.split()
+}
+
 # "This is Crown, the one we're wearing" is about a microphone: "this is X"
 # and "aqui é X" only name the speaker with "speaking"/"falando" after X.
 SPEAKING = re.compile(r"(?<![\w'’])(?:this is|aqui é(?: (?:o|a))?)\s+", re.IGNORECASE)
@@ -153,9 +181,46 @@ TITLE = (
     r"|vereadora?|senadora?|ministr[oa]|presidente))"
 )
 TITLES = re.compile(r"(?:" + TITLE + r"\s+)*")
+TITLED_NAME = re.compile(r"(?<![\w'’])" + TITLE + r"\s+[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ]")
 PASS_CUE = re.compile(
-    r"(?<![\w'’])(?:passo|concedo|vou passar|vou conceder|passarei|concederei)\s+a\s+palavra(?![\w'’])",
+    r"(?<![\w'’])(?:passo|passa|passamos|concedo|concedemos|vou passar|vou conceder|passarei"
+    r"|concederei)\s+a\s+palavra(?![\w'’])",
     re.IGNORECASE,
+)
+# Calls of the chair: "Chamo agora o deputado X", "vou chamar a X",
+# "convido o X", "chamamos a X", "próximo orador inscrito é o X",
+# "a próxima inscrita é a X". The name follows right after.
+CALL_VERB = re.compile(
+    r"(?<![\w'’])(?:(?:chamo|vou chamar|chamamos|convido)(?:\s+agora)?"
+    r"|(?:(?:o|a)\s+)?(?:próximo\s+orador(?:\s+inscrito)?|próxima\s+oradora(?:\s+inscrita)?"
+    r"|próximo\s+inscrito|próxima\s+inscrita)(?:\s+é)?)"
+    r"\s+(?:(?:o|a)\s+)?(?=\S)",
+    re.IGNORECASE,
+)
+# After a CALL_VERB call, the one who answers opens addressing the chair or
+# the room ("Presidenta, boa tarde", "Senhores deputados", "me ouve?"). A TV
+# announcer between the call and the speech ("assumindo a presidência dos
+# trabalhos, deputado X...") does not, and gets no name.
+ADDRESS = re.compile(
+    r"(?<![\w'’])(?i:president[ea]s?|presidenta|senhor(?:a|es|as)?|sr\.?|sra\.?|boa tarde|bom dia"
+    r"|boa noite|obrigad[oa]s?|agradeço|colegas|deputad[oa]s|parlamentares|cumprimento"
+    r"|saúdo|ouvindo|me ouve|olá|oi)(?![\w'’])"
+)
+ADDRESS_OPENING = 150
+# The caller corrects themself right after the name: "a Alice, ou melhor, a
+# Perpétua", "Alice Portugal ou desculpa Perpétua Almeida". No suggestion.
+SELF_CORRECTION = re.compile(
+    r"\s*[,.]?\s*(?i:ou|desculp\w*|perdão|aliás|quer dizer|digo|ou melhor)(?![\w'’])"
+)
+# Origins said after the name in a call: "Maria do Rosário do Rio Grande do
+# Sul". A state name, or the start of one, after a particle is cut off when
+# at least two name words come before it.
+STATES = (
+    "Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal",
+    "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul",
+    "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro",
+    "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina",
+    "São Paulo", "Sergipe", "Tocantins",
 )
 # What leads to the name after PASS_CUE and up to HANDOVER_GAP characters
 # without a sentence end: "ao", "à", "para o", "com a"...
@@ -254,6 +319,10 @@ NOT_NAMES = {
     for word in role.split()
 } | {"presidente", "presidenta", "vice-presidente", "deputado", "deputada", "senador",
      "senadora", "vereador", "vereadora", "ministro", "ministra", "doutor", "doutora"}
+SOU_NOT_NAMES |= {
+    "".join(c for c in unicodedata.normalize("NFKD", word) if not unicodedata.combining(c)).casefold()
+    for word in NOT_NAMES
+}
 
 
 # Greetings that may carry a name: "Boa tarde, Professor Serginho", "Hi John".
@@ -698,6 +767,10 @@ def introductions(all_blocks, index, lowercase=False):
         name, end = proper_name(text, cue.end())
         if name and folded(name)[0] not in NOT_NAMES:
             found.append(named(all_blocks, index, name, cue.start(), end))
+    for cue in SOU_INTRO.finditer(text):
+        name, end = proper_name(text, cue.end())
+        if name and folded(name)[0] not in NOT_NAMES | SOU_NOT_NAMES:
+            found.append(named(all_blocks, index, name, cue.start(), end))
     if mostly_cjk(text):
         found.extend(zh_introductions(block))
     for cue in NICKNAME.finditer(text):
@@ -854,12 +927,46 @@ def handover_names(text):
         name, end = person(text, match.start(), leading_blocked_ok=True)
         if name:
             found.append((name, match.start(), cue.end()))
+    return single_calls(text, found)
+
+
+def call_verb_names(text):
+    """(name, cue start, name end) for the chair's calls ("chamo o deputado X")."""
+    found = []
+    for cue in CALL_VERB.finditer(text):
+        name, end = person(text, cue.end())
+        if name and folded(name)[0] not in NOT_CALLERS | NOT_NAMES:
+            found.append((name, cue.start(), end))
+    return single_calls(text, found)
+
+
+def single_calls(text, found):
+    """Calls of one person only, without a self-correction after the name."""
     kept = []
     for name, start, end in found:
         second = SECOND_NAME.match(text, end)
-        if not second or not person(text, second.end())[0]:
-            kept.append((name, start, end))
+        if second and person(text, second.end())[0]:
+            continue
+        if SELF_CORRECTION.match(text, end):
+            continue
+        kept.append((name, start, end))
     return kept
+
+
+def without_origin(name):
+    """"Maria do Rosário do Rio Grande" -> "Maria do Rosário"; else the name."""
+    words = name.split()
+    for index, word in enumerate(words):
+        if word.casefold() not in PARTICLES - {"e"} or index < 2:
+            continue
+        rest = folded(" ".join(words[index + 1 :]))
+        if not rest:
+            continue
+        if any(folded(state)[: len(rest)] == rest for state in STATES):
+            kept = words[:index]
+            if sum(w.casefold() not in PARTICLES for w in kept) >= 2:
+                return " ".join(kept)
+    return name
 
 
 def window_suggestion(name, kind, win, start, end):
@@ -899,6 +1006,8 @@ def handovers(all_blocks, index):
     text, items = win["text"], []
     chinese = mostly_cjk(text)
     calls = handover_names(text) + (zh_handover_names(text) if chinese else [])
+    if ADDRESS.search(all_blocks[index]["text"][:ADDRESS_OPENING]):
+        calls += call_verb_names(text)
     for name, start, end in calls:
         name_start = text.rindex(name, start, end)
         if not trusted(win, name_start, name_start + len(name)):
@@ -907,7 +1016,7 @@ def handovers(all_blocks, index):
             continue
         if not closes_speech(text, max(end, name_start + len(name))):
             continue
-        items.append(window_suggestion(name, "passagem", win, start, end))
+        items.append(window_suggestion(without_origin(name), "passagem", win, start, end))
     return [item for item in items if item]
 
 
@@ -1039,6 +1148,33 @@ def greeted(text, *, before=None, cue_pattern=GREETING):
         name, end = person(text, start)
         if name and folded(name)[0] not in GREETED_GROUPS:
             found.append((name, cue.start(), end))
+    if cue_pattern is GREETING:
+        found.extend(greeted_first(text, before))
+        found.sort(key=lambda item: item[1])
+    return found
+
+
+# The name before the greeting: "Marcelo, tudo bem? Bom dia.", "Sandra, muito
+# bem-vinda aqui. Bom dia.", "Fabrício, bom dia". The name starts a sentence
+# or a clause.
+NAME_FIRST_GREETING = re.compile(
+    r"\s*,\s*(?:(?i:tudo bem|como vai|(?:muito\s+)?bem[- ]vind[oa]s?(?:\s+aqui)?)\s*[?.!,]\s*)?"
+    r"(?i:boa tarde|bom dia|boa noite|good morning|good afternoon|good evening)(?![\w'’])"
+)
+CLAUSE_START = re.compile(r"(?:^|(?<=[.!?…,;])\s*)(?=[A-ZÀ-ÖØ-Þ])")
+
+
+def greeted_first(text, before=None):
+    found = []
+    for start in CLAUSE_START.finditer(text):
+        if before is not None and start.end() >= before:
+            break
+        name, end = person(text, start.end())
+        if not name or folded(name)[0] in GREETED_GROUPS | NOT_NAMES | NOT_CALLERS:
+            continue
+        greeting = NAME_FIRST_GREETING.match(text, end)
+        if greeting:
+            found.append((name, start.end(), greeting.end()))
     return found
 
 
@@ -1074,6 +1210,10 @@ def greetings(all_blocks, index, cue_pattern=GREETING, kind="cumprimento"):
     name_start = block["text"].rindex(name_y, start_y, end_y)
     if on_edge(block, name_start, name_start + len(name_y)):
         return []
+    # "Bom dia, deputada Carmen, …, deputado Roberto, que preside": B greets
+    # more than one person, so Y says nothing about A. B may still be X.
+    sentence = re.split(r"[.!?…]", block["text"][end_y:], maxsplit=1)[0]
+    several = bool(TITLED_NAME.search(sentence))
     text = win["text"]
     calls = [
         (name, start, end)
@@ -1090,10 +1230,9 @@ def greetings(all_blocks, index, cue_pattern=GREETING, kind="cumprimento"):
     if same_person(name_x, name_y):
         return []
     own = {"text": block["text"], "parts": [(block, 0)]}
-    items = [
-        (block["speaker_id"], window_suggestion(name_x, kind, win, start_x, end_x)),
-        (win["caller"], window_suggestion(name_y, kind, own, start_y, end_y)),
-    ]
+    items = [(block["speaker_id"], window_suggestion(name_x, kind, win, start_x, end_x))]
+    if not several:
+        items.append((win["caller"], window_suggestion(name_y, kind, own, start_y, end_y)))
     return [(speaker, item) for speaker, item in items if item]
 
 
@@ -1207,6 +1346,12 @@ ZH_FALSE_STARTS = (
     "说", "說", "觉得", "覺得", "不是", "在", "想", "这样", "這樣", "一个", "一個", "从", "從",
     "因为", "因為", "真", "要", "那个", "那個", "这个", "這個", "做", "负责", "負責",
 )
+# The ASR often leaves no stop after a name: "\u5927\u5bb6\u597d\u6211\u53eb\u5b8b\u5c27\u5a01\u6765\u81ea\u534e\u4e3a". After
+# \u6211\u53eb/\u6211\u662f/\u672c\u4eba, the name may also end where one of these words starts.
+ZH_INTRO_FOLLOWERS = (
+    "\u6765\u81ea", "\u4f86\u81ea", "\u4ece", "\u5f9e", "\u5728", "\u662f", "\u8d1f\u8d23", "\u8ca0\u8cac", "\u4eca\u5929", "\u5927\u5bb6", "\u7684", "\u548c", "\u8ddf",
+    "\u6211", "\u73b0\u5728", "\u73fe\u5728", "\u8fd9\u8fb9", "\u9019\u908a", "\u90a3", "\u4e3b\u8981",
+)
 CJK = re.compile(r"[\u3400-\u9fff]")
 LATIN = re.compile(r"[A-Za-zÀ-ÿ]")
 
@@ -1307,7 +1452,7 @@ def zh_introductions(block):
         if LATIN.match(after[:1] or " "):
             name, end = proper_name(text, cue.end(), capitals=NAME_CAPITALS)
         else:
-            name, end = zh_name(text, cue.end())
+            name, end = zh_name(text, cue.end(), ZH_INTRO_FOLLOWERS)
         if not name:
             continue
         if call and cue.start() <= lead + 2:
@@ -1616,6 +1761,32 @@ def speaker_suggestions(turns):
                 )
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
+    # One speaker with two different names from any cues ("I'm Kiran" and
+    # "I'm Tomas" on one mixed speaker): no name for that speaker, and a
+    # conflict with the quotes. A single role may stay.
+    mixed = []
+    for speaker, items in sorted(found.items()):
+        groups = []
+        for item in items:
+            if not item["name"]:
+                continue
+            group = next((g for g in groups if same_person(g[0]["name"], item["name"])), None)
+            if group is None:
+                groups.append([item])
+            else:
+                group.append(item)
+        if len(groups) < 2:
+            continue
+        mixed.append(speaker)
+        conflicts.append(
+            {
+                "type": "nomes",
+                "value": " / ".join(sorted(max((i["name"] for i in g), key=len) for g in groups)),
+                "speakers": [speaker],
+                "quotes": [i["quote"] for g in groups for i in g],
+            }
+        )
+
     for field, kind in (("name", "nome"), ("role", "papel")):
         owners = {}
         for speaker, items in found.items():
@@ -1639,6 +1810,14 @@ def speaker_suggestions(turns):
                     ):
                         item[field] = None
         found = {speaker: deduplicated(items) for speaker, items in found.items()}
+    for speaker in mixed:
+        items = found.get(speaker, [])
+        several_roles = len({item["role"] for item in items if item["role"]}) > 1
+        for item in items:
+            item["name"] = None
+            if several_roles:
+                item["role"] = None
+    found = {speaker: deduplicated(items) for speaker, items in found.items()}
     check_gender(found, all_blocks)
     return {
         "suggestions": {speaker: items for speaker, items in sorted(found.items()) if items},
