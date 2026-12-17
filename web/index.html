@@ -253,6 +253,16 @@ body{font-family:"Segoe UI", "Microsoft YaHei", Arial,sans-serif;letter-spacing:
 .participant-list{padding:18px 24px;display:grid;gap:10px}.participant-card{display:grid;grid-template-columns:42px minmax(0,1fr) minmax(160px,1.1fr) auto;gap:16px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:15px}.participant-card .av{width:40px;height:40px;font-size:15px}.participant-card strong{display:block;font-size:14px}.participant-card small{color:#6a7890;font-size:12px}.participant-card input{width:100%;padding:8px 10px}.participant-card label{font-size:11px;color:#56657d;display:flex;flex-direction:column;gap:4px}#sampleAudio{margin:0 24px 18px;width:calc(100% - 48px)}
 .action-table-wrap{overflow:auto;padding:18px 24px}.review-table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;border:1px solid #e0e5ed;border-radius:8px;overflow:hidden}.review-table th{text-align:left;font-size:12px;color:#516178;background:#f5f7fa;padding:10px;white-space:nowrap}.review-table th:first-child{width:31%}.review-table th:nth-child(2){width:18%}.review-table th:nth-child(3){width:15%}.review-table th:nth-child(4){width:16%}.review-table th:nth-child(5){width:15%}.review-table th:last-child{width:5%}.review-table td{border-top:1px solid #e4e9f0;padding:10px;vertical-align:top}.review-table textarea,.review-table input,.review-table select{width:100%;padding:7px 8px;font-size:12px;min-width:0}.review-table textarea{min-height:65px}.review-table select{min-height:34px}.review-table .remove-action{border:0;background:transparent;color:#9a3d49;font-size:18px;cursor:pointer}.review-table tr.removed{opacity:.5;background:#f8f6f7}.empty-table{padding:14px 24px;color:var(--muted);margin:0}.action-evidence{display:flex;gap:4px;flex-wrap:wrap}#actionReadOnly{padding:18px 24px}.export-option{display:flex;align-items:center;gap:7px;padding:9px 8px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)}.action-citation{font-size:11px;color:#54647c}.action-evidence select{max-width:100%;min-height:55px}.evidence-options{max-height:45vh;overflow:auto;margin:10px 0 14px}.evidence-options label{display:flex;gap:10px;padding:9px;border-bottom:1px solid var(--border);font-size:12px;align-items:flex-start}.evidence-options input{flex:none}.evidence-options span{line-height:1.5}#renameValue{padding:8px}#evidenceDialog{width:min(680px,94vw)}.action-number{font-size:11px;color:#65758c;margin:0 0 5px}
 dialog{width:min(520px,94vw);border:1px solid var(--border);border-radius:12px;padding:24px;color:var(--text);box-shadow:0 15px 60px rgba(22,35,64,.26)}dialog::backdrop{background:#18274366}.dialog-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.dialog-header h2{font-size:18px;margin:0}dialog .settings-fields{grid-template-columns:1fr;padding:0;border:0}
+/* Visão geral em cartões */
+.ata{min-width:0}.overview-main{overflow-wrap:anywhere}
+.overview-nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 20px}.overview-nav button{border:0;border-radius:99px;background:#f2f4f9;color:#3d4d65;font-size:12px;font-weight:600;padding:6px 11px;cursor:pointer}.overview-nav button:hover{background:#e9edfc;color:#303c91}.overview-nav button span{opacity:.75;margin-left:4px}
+.ata .sec{border-bottom:0;padding:0;margin-bottom:28px;scroll-margin-top:12px}.ata .sec h4{font-size:15px;color:#202b3d;margin:0 0 12px}
+.ata .sec.summary-sec{background:#f4f6fd;border:1px solid #dfe5f8;border-radius:10px;padding:18px 22px}.ata .sec.summary-sec h4{font-size:13px;color:#303c91;margin-bottom:8px}.summary-sec .summary{max-width:900px}
+.ata .topics{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.ata .topic{background:#fff;border:1px solid #e0e5ed;border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.topic-head{display:flex;align-items:flex-start;gap:10px}.topic-n{flex:none;width:24px;height:24px;border-radius:7px;background:#e9edfc;color:#303c91;font-size:12px;font-weight:700;display:grid;place-items:center}
+.ata .topic h5{margin:2px 0 0;font-size:15px;font-weight:650;line-height:1.35;color:#202b3d}.ata .topic p{margin:0;font-size:14px;line-height:1.6;color:#45556b}.ata .topic .topic-head p{margin-top:1px;color:#26374a}.ata .topic .evidence-list{margin-top:auto}
+.ata .sec ul{padding-left:0;list-style:none;display:grid;gap:8px}.ata .sec li{margin:0;padding:10px 14px;border-radius:8px;background:#f7f8fb;line-height:1.6}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}:focus-visible{outline:2px solid #5667d7;outline-offset:2px}
 @media(max-width:1200px){.app{grid-template-columns:216px minmax(0,1fr)}.top,.work{padding-left:20px;padding-right:20px}.top h1{font-size:19px}.overview-grid{grid-template-columns:minmax(0,1fr) 225px;gap:20px}.transcript-filters{flex-wrap:wrap;justify-content:flex-end}.meeting-tabs{gap:15px}.review-table{min-width:775px}}
 @media(max-width:900px){.app{grid-template-columns:185px minmax(0,1fr)}.top-actions{justify-content:flex-start}.overview-grid{grid-template-columns:1fr}.overview-side{display:none}.cards{grid-template-columns:1fr}.card{min-height:0}.participant-card{grid-template-columns:40px 1fr}.participant-card label{grid-column:2}.participant-card button{grid-column:2;justify-self:start}.meeting-tabs{overflow:auto;gap:12px}.panel-toolbar{flex-wrap:wrap}.transcript-filters{justify-content:flex-start}.ata{padding:18px}}
@@ -895,6 +905,20 @@ function avatar(name, none) {
   let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return `<span class="av" style="background:${COLORS[h % COLORS.length]}">${esc(ini)}</span>`;
 }
+// Separa o título curto do texto do tópico. Atas novas podem trazer título e
+// resumo; nas antigas o tópico é uma frase só, que vira corpo do cartão.
+function topicParts(title, body) {
+  title = String(title || "").trim(); body = String(body || "").trim();
+  if (title && body) return [title, body];
+  const m = title.match(/^([^:—–]{3,60})\s*[:—–]\s+(.{12,})$/);
+  if (m && m[1].trim().split(/\s+/).length <= 7) return [m[1].trim(), m[2].trim().replace(/^\p{Ll}/u, c => c.toUpperCase())];
+  if (title && title.split(/\s+/).length <= 8 && !/[.!?]$/.test(title)) return [title, ""];
+  return ["", title];
+}
+$("#ata").addEventListener("click", e => {
+  const b = e.target.closest("[data-section]"); if (!b) return;
+  document.getElementById(b.dataset.section)?.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start"});
+});
 function renderAta(a, placeholder) {
   const el = $("#ata");
   $("#ataLang").textContent = a?.meta?.idioma ? LANG_SHORT[a.meta.idioma] || a.meta.idioma : "";
@@ -917,7 +941,8 @@ function renderAta(a, placeholder) {
   const extra={"português":["Fatos","Riscos","Propostas","Evidências","Minuta para revisão","Parcial","Revisada","Participantes","Duração","Idioma"],"English":["Findings","Risks","Proposals","Evidence","Draft for review","Partial","Reviewed","Participants","Duration","Language"],"中文":["事实","风险","提议","证据","待审核草稿","部分","已审核","参与者","时长","语言"]}[a.meta?.idioma]||[];
   const [facts,risks,proposals,evidence,draft,partial,reviewed,people,duration,language]=extra;
   const sections=[];
-  const sec=(title,body)=>`<section class="sec"><h4>${esc(title)}</h4>${body}</section>`;
+  const nav=[];
+  const sec=(title,body,count,cls="")=>{const id="ata-sec-"+nav.length;nav.push({id,title,count});return `<section class="sec ${cls}" id="${id}"><h4>${esc(title)}${count?` <span class="n">${count}</span>`:""}</h4>${body}</section>`};
   const cleanText=t=>String(t||"").replace(/\s*\(ref:\d+(?:\s*,\s*\d+)*\)/gi,"");
   const list=(title,entries,category)=> {
     if(!entries?.length)return;
@@ -926,10 +951,16 @@ function renderAta(a, placeholder) {
     sections.push(sec(title,"<ul>"+unique.map(text=>{
       const item=(a.structured_items||[]).find(x=>x.category===category&&x.text===text);
       return "<li>"+esc(cleanText(text))+(item?.evidence?.length?'<div class="evidence-list">'+item.evidence.map(evidenceLink).join("")+"</div>":"")+"</li>";
-    }).join("")+"</ul>"));
+    }).join("")+"</ul>",unique.length));
   };
-  if(a.resumo)sections.push(sec(T.resumo,`<p class="summary">${esc(cleanText(a.resumo))}</p>`+summaryReferences((a.structured_items||[]).filter(x=>x.category==="summary").flatMap(x=>x.evidence||[]))));
-  if(a.topicos?.length)sections.push(sec(T.topicos,a.topicos.map(t=>`<article class="topic"><b>${esc(cleanText(t.titulo))}</b>${t.resumo?'<p>'+esc(cleanText(t.resumo))+'</p>':""}</article>`).join("")));
+  if(a.resumo)sections.push(sec(T.resumo,`<p class="summary">${esc(cleanText(a.resumo))}</p>`+summaryReferences((a.structured_items||[]).filter(x=>x.category==="summary").flatMap(x=>x.evidence||[])),0,"summary-sec"));
+  if(a.topicos?.length)sections.push(sec(T.topicos,'<div class="topics">'+a.topicos.map((t,i)=>{
+    const [title,body]=topicParts(cleanText(t.titulo),cleanText(t.resumo));
+    const item=(a.structured_items||[]).find(x=>x.category==="topic"&&x.text===t.titulo);
+    const refs=item?.evidence?.length?'<div class="evidence-list">'+item.evidence.map(evidenceLink).join("")+"</div>":"";
+    const head=title?`<h5>${esc(title)}</h5>`:`<p>${esc(body)}</p>`;
+    return `<article class="topic"><div class="topic-head"><span class="topic-n">${i+1}</span>${head}</div>${title&&body?`<p>${esc(body)}</p>`:""}${refs}</article>`;
+  }).join("")+"</div>",a.topicos.length));
   list(facts,a.fatos,"fact");list(T.decisoes,a.decisoes,"decision");list(proposals,a.propostas,"proposal");list(risks,a.riscos,"risk");list(T.prox,a.proximos_passos,"next_step");list(T.pend,a.pendencias,"question");
   let warning="";
   if(a.generation_status==="partial"||a.transcript_partial)warning=`<div class="review-notice">${esc(partial)} · ${a.transcript_partial?"A transcrição possui lacunas de texto ou tempo.":"Nem todo o conteúdo foi processado."} Revise o material antes de compartilhar.</div>`;
@@ -938,7 +969,8 @@ function renderAta(a, placeholder) {
   const refs=(a.structured_items||[]).filter(item=>item.evidence?.length);
   const evidenceBody=refs.length?'<details class="sec"><summary>'+esc(evidence)+'</summary>'+refs.map(item=>'<div class="claim-context"><b>'+esc(cleanText(item.text))+'</b>'+ (item.manual_claim_edit?'<p class="hint">Texto corrigido; confira se as citações originais sustentam a correção.</p>':"")+'<div class="evidence-list">'+item.evidence.map(ref=>evidenceLink(ref)+'<span class="hint">“'+esc(ref.quote)+'”</span>').join("")+'</div></div>').join("")+'</details>':"";
   const names=(a.speaker_ids||view.data?.speakers||[]).map(id=>personName(id,view.data));
-  el.innerHTML=warning+'<div class="overview-grid"><div class="overview-main">'+(sections.join("")||'<p class="muted">Nenhum conteúdo registrado.</p>')+evidenceBody+'</div><aside class="overview-side"><h3>'+esc(a.publication_status==="final"?reviewed:draft)+'</h3><dl><dt>'+esc(people)+'</dt><dd>'+esc(names.join(", ")||"—")+'</dd><dt>'+esc(duration)+'</dt><dd>'+esc(a.meta?.duracao||"—")+'</dd><dt>'+esc(language)+'</dt><dd>'+esc(LANG_SHORT[a.meta?.idioma]||a.meta?.idioma||"—")+'</dd><dt>'+esc(T.acoes)+'</dt><dd>'+esc(a.acoes?.length||0)+'</dd></dl></aside></div>';
+  const navHtml=nav.length>2?'<nav class="overview-nav" aria-label="Seções da ata">'+nav.map(n=>`<button type="button" data-section="${n.id}">${esc(n.title)}${n.count?`<span>${n.count}</span>`:""}</button>`).join("")+"</nav>":"";
+  el.innerHTML=warning+'<div class="overview-grid"><div class="overview-main">'+navHtml+(sections.join("")||'<p class="muted">Nenhum conteúdo registrado.</p>')+evidenceBody+'</div><aside class="overview-side"><h3>'+esc(a.publication_status==="final"?reviewed:draft)+'</h3><dl><dt>'+esc(people)+'</dt><dd>'+esc(names.join(", ")||"—")+'</dd><dt>'+esc(duration)+'</dt><dd>'+esc(a.meta?.duracao||"—")+'</dd><dt>'+esc(language)+'</dt><dd>'+esc(LANG_SHORT[a.meta?.idioma]||a.meta?.idioma||"—")+'</dd><dt>'+esc(T.acoes)+'</dt><dd>'+esc(a.acoes?.length||0)+'</dd></dl></aside></div>';
   el.scrollTop=0;
 }
 
