@@ -377,6 +377,7 @@ const $ = id => {
   return nodes.get(id);
 };
 const store = {get(_key, fallback) { return fallback; }};
+const t = key => key;
 const req = async () => ({llama_cpp:{ok:true}, whisper_model:"W04", llm_model:"fixture",
   languages:["English"], ata_language:"English", meeting_language:"pt", mics:[]});
 let info, lang;
@@ -395,7 +396,7 @@ function loadRecovery(){}
 """
         )
         checked = subprocess.run(
-            [node, "-"], input=script, text=True, capture_output=True, timeout=10
+            [node, "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=10
         )
         self.assertEqual(checked.returncode, 0, checked.stderr)
 
@@ -433,6 +434,7 @@ let view, info, posts = 0;
 let live = {phase:"uploading"};
 const isBusy = () => false, renderHistory = () => {}, confirm = () => true;
 const store = {get(_k,v){return v}};
+const t = key => key;
 const post = () => {posts++; return Promise.resolve();};
 class XMLHttpRequest {
   constructor(){this.upload={};}
@@ -456,7 +458,7 @@ pending.then(() => {throw Error("expected abort")}, error => {
 """
         )
         completed = subprocess.run(
-            [node, "-"], input=script, text=True, capture_output=True, timeout=10
+            [node, "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=10
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
