@@ -24,10 +24,10 @@ ARCHITECTURE = "mover-e11-d-v1"
 LONG = "mover-e11-d-sequential-unvalidated-v1"
 GROUPED = "mover-e11-d-grouped-v1"
 # Each extraction call still returns at most six findings. A long transcript
-# that fits one context is split into a few contiguous groups instead, so a
-# 20-minute meeting gets several calls of six findings, not six in total.
-GROUP_CHARS = 3000
-MAX_GROUPS = 6
+# that fits one context is split into contiguous groups of about two minutes
+# of speech, so actions are not crowded out by other findings in a busy stretch.
+GROUP_CHARS = 1500
+MAX_GROUPS = 12
 ROLE_ACTIONS = (
     "An instruction that assigns future work to a participant by name or role, "
     "such as 'you will', 'you are going to' or 'as the designer, you', is an action. "
