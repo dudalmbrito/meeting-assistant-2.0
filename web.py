@@ -5,33 +5,112 @@ uma página em http://127.0.0.1:8765. Só aceita conexões locais.
 
     python web.py            (ou run_web.bat)
 """
+
 import asyncio
 import datetime
 import hashlib
 import json
 import os
 import queue
+import shutil
+import time
+import wave
 import re
 import threading
 import tempfile
 from pathlib import Path
-import traceback
 import webbrowser
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 import app as core
 import mover_mvp as mover
-from mover_minutes import generate_minutes
-from app import LABELS, hms, log, safe_name, stamp
+from mover_minutes import DEFAULT_POLICY, DETAIL_LEVELS, generate_minutes
+from app import LABELS, hms, log
+from mover_representation import corrected_rows
+from mover_product import (
+    LANGUAGES as MEETING_LANGUAGES,
+    REVISION,
+    MeetingFiles,
+    atomic_bytes,
+    capture_wav,
+    meeting_id,
+    metadata,
+    meeting_storage,
+    read_json,
+    storage_warning,
+    turn_lines,
+    write_json,
+)
 
 WEB_DIR = os.path.join(core.APP_DIR, "web")
 LINE_RE = re.compile(r"^\[(\d+):(\d+):(\d+)\]")
-ID_RE = re.compile(r"^[\w\-. ]+$")
-FILE_KINDS = {"transcricao.txt", "ata.md", "ata.json", "gravacao.wav", "transcript.json"}
+FILE_KINDS = {
+    "transcricao.txt",
+    "ata.md",
+    "ata.json",
+    "gravacao.wav",
+    "transcript.json",
+}
+
+
+@dataclass(frozen=True)
+class CorrectedMode:
+    policy: object
+    ledger_only: bool
+    release: bool = False
+
+
+def minutes_policy(
+    content_kind="auto",
+    detail="detailed",
+    verify_claims=False,
+    representation="legacy",
+    ledger_only=False,
+):
+    if (
+        content_kind not in ("auto", "narrative")
+        or not isinstance(detail, str)
+        or detail not in DETAIL_LEVELS
+    ):
+        raise HTTPException(400, "Configuração de ata inválida.")
+    if type(verify_claims) is not bool:
+        raise HTTPException(400, "Verificação de afirmações inválida.")
+    policy = replace(
+        DEFAULT_POLICY,
+        content_kind=content_kind,
+        detail=detail,
+        verify_claims=verify_claims,
+    )
+    if representation is None:
+        from mover_release_minutes import ROLLBACK, selected_profile
+
+        try:
+            profile = selected_profile()
+        except ValueError as exc:
+            raise HTTPException(
+                400, "Perfil inválido. Use qwen35-9b, qwen35-4b ou legacy-qwen3-4b."
+            ) from exc
+        if profile != ROLLBACK:
+            if ledger_only or verify_claims:
+                raise HTTPException(
+                    400, "O perfil selecionado usa extração e visão geral E11-D."
+                )
+            return CorrectedMode(policy, False, release=True)
+        representation = "legacy"
+    if representation == "legacy" and ledger_only is False:
+        return policy
+    if (
+        representation != "sequence-v1"
+        or type(ledger_only) is not bool
+        or verify_claims
+    ):
+        raise HTTPException(400, "Modo de representação incompatível.")
+    return CorrectedMode(policy, ledger_only)
 
 
 Cancelled = mover.Cancelled
@@ -48,8 +127,18 @@ class Bus:
 
     @staticmethod
     def _idle():
-        return {"phase": "idle", "status": "Pronto.", "progress": None, "lines": [],
-                "ata": None, "md": None, "id": None, "kind": None, "fonte": None, "started_at": None}
+        return {
+            "phase": "idle",
+            "status": "Pronto.",
+            "progress": None,
+            "lines": [],
+            "ata": None,
+            "md": None,
+            "id": None,
+            "kind": None,
+            "fonte": None,
+            "started_at": None,
+        }
 
     def _apply(self, ev):
         st, t = self.state, ev["type"]
@@ -66,8 +155,11 @@ class Bus:
         elif t == "transcript":
             st["lines"] = ev["lines"]
             st["transcript_partial"] = ev["partial"]
+        elif t == "meter":
+            st["meter"] = ev
         elif t == "ata":
             st["ata"], st["md"], st["id"] = ev["ata"], ev["md"], ev["id"]
+            st["files"] = ev["files"]
 
     def publish(self, ev):
         with self.lock:
@@ -103,13 +195,70 @@ class Bus:
         self.publish({"type": "phase", "phase": phase, "extra": extra})
 
 
+class RecordingOnly(core.MicRecorder):
+    """Store native mono PCM without waiting on VAD, resampling or a decoder."""
+
+    def emit_meter(self, level, silent):
+        callback = getattr(self, "meter", None)
+        if callback:
+            try:
+                callback(level, silent)
+            except Exception:
+                self.meter = None
+                log.warning("Microphone level display unavailable.")
+
+    def _drain(self, wav):
+        wav.setframerate(self.in_sr)
+        last_report = 0.0
+        last_audio = time.monotonic()
+        silent_frames = 0
+        interval_peak = 0.0
+        while not (self.stop_ev.is_set() and self.q.empty()):
+            try:
+                block = self.q.get(timeout=0.15)
+            except queue.Empty:
+                now = time.monotonic()
+                if now - last_report >= 0.5:
+                    last_report = now
+                    self.emit_meter(
+                        interval_peak,
+                        now - last_audio >= 5 or silent_frames >= 5 * self.in_sr,
+                    )
+                    interval_peak = 0.0
+                continue
+            last_audio = time.monotonic()
+            wav.writeframes(
+                (core.np.clip(block, -1, 1) * 32767).astype("<i2").tobytes()
+            )
+
+            level, silent_frames = capture_level(block, silent_frames)
+            interval_peak = max(interval_peak, level)
+            if last_audio - last_report >= 0.5:
+                last_report = last_audio
+                self.emit_meter(interval_peak, silent_frames >= 5 * self.in_sr)
+                interval_peak = 0.0
+
+
+def capture_level(block, silent_frames):
+    level = float(core.np.max(core.np.abs(block))) if len(block) else 0.0
+    return min(level, 1.0), silent_frames + len(block) if level < 0.005 else 0
+
+
+def meeting_language(value):
+    if value not in MEETING_LANGUAGES:
+        raise HTTPException(400, "Idioma da reunião inválido.")
+    return value
+
+
 # --------------------------------------------------------------------------- Jobs
 class Runner:
     def __init__(self, cfg, bus):
         self.cfg = cfg
         self.bus = bus
-        self.out_dir = os.path.join(core.APP_DIR, cfg["output_dir"])
-        os.makedirs(self.out_dir, exist_ok=True)
+        self.out_dir = str(meeting_storage(cfg))
+        self.storage_warning = storage_warning(self.out_dir)
+        if self.storage_warning:
+            log.warning(self.storage_warning)
         self.lock = threading.Lock()
         self.busy = False
         self.rec = None
@@ -117,48 +266,83 @@ class Runner:
         self.worker_thread = None
 
     # ---- infra
-    def start(self, kind, fonte, fn, *args):
+    def reserve(self):
         with self.lock:
             if self.busy:
                 raise HTTPException(409, "Já existe um processamento em andamento.")
             self.busy = True
-        self.cancel.clear()
-        self.bus.publish({"type": "reset", "job": {
-            "kind": kind, "fonte": fonte, "phase": "starting", "status": "Iniciando…",
-            "started_at": datetime.datetime.now().isoformat(timespec="seconds")}})
+            self.cancel.clear()
+
+    def release(self):
+        with self.lock:
+            self.busy = False
+
+    def start(self, kind, fonte, fn, *args, reserved=False):
+        if not reserved:
+            self.reserve()
+        self.bus.publish(
+            {
+                "type": "reset",
+                "job": {
+                    "kind": kind,
+                    "fonte": fonte,
+                    "phase": "starting",
+                    "status": "Iniciando…",
+                    "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
+                },
+            }
+        )
 
         def wrapper():
             try:
                 fn(*args)
             except Cancelled:
-                self.bus.status("Cancelado. A transcrição parcial ficou salva.")
-                self.bus.phase("cancelled")
+                self.bus.status(
+                    "Cancelado. Consulte o histórico e os áudios recuperáveis."
+                )
+                self._terminal("cancelled")
             except Exception as e:
-                log.error(traceback.format_exc())
-                self.bus.status(f"Erro: {e}")
-                self.bus.phase("error", error=str(e))
+                log.error("Meeting job failed. Exception type: %s", type(e).__name__)
+                self.bus.status(
+                    "Falha no processamento. Consulte os arquivos e a recuperação."
+                )
+                self._terminal("error", error=type(e).__name__)
             finally:
                 self.rec = None
-                with self.lock:
-                    self.busy = False
+                self.release()
 
         self.worker_thread = threading.Thread(target=wrapper, name="mover-meeting-job")
-        self.worker_thread.start()
+        try:
+            self.worker_thread.start()
+        except BaseException:
+            self.release()
+            raise
+
+    def _terminal(self, phase, **extra):
+        mid = self.bus.state.get("id")
+        if mid:
+            files = self.files(mid)
+            extra["files"] = available_files(files, files.version())
+        self.bus.phase(phase, **extra)
 
     def shutdown(self):
         self.cancel.set()
-        if self.rec:
-            self.rec.stop()
+        rec = self.rec
+        if rec:
+            rec.stop()
         if self.worker_thread:
             self.worker_thread.join()
 
+    def files(self, mid):
+        try:
+            return MeetingFiles(self.out_dir, mid)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     def path_for(self, mid, kind):
-        if not ID_RE.match(mid or "") or kind not in FILE_KINDS:
+        if kind not in FILE_KINDS:
             raise HTTPException(400, "Identificador inválido.")
-        p = os.path.realpath(os.path.join(self.out_dir, f"{mid}_{kind}"))
-        if os.path.dirname(p) != os.path.realpath(self.out_dir):
-            raise HTTPException(400, "Identificador inválido.")
-        return p
+        return str(self.files(mid).file(kind))
 
     def _work(self, mid):
         return Path(tempfile.mkdtemp(prefix=f"{mid}-", dir=self.out_dir))
@@ -167,179 +351,486 @@ class Runner:
         self.bus.phase(phase)
         self.bus.status(text)
 
-    def _publish(self, mid, rows, source):
-        lines = []
-        for row in rows:
-            start = row.get("start_seconds")
-            timecode = hms(start) if start is not None else "--:--:--"
-            language = row.get("language_code") or "?"
-            speaker = row.get("speaker_id") or "?"
-            lines.append(f"[{timecode}] [{language}] [{speaker}] " + " ".join(row["text"].split()))
+    def _publish(self, mid, rows, source, work):
+        turns = read_json(work / "diarization.json", {}).get("activities")
+        display_rows = corrected_rows(rows, source, turns)
+        lines = turn_lines(display_rows, merge=False)
         export = ("\n".join(lines) + "\n").encode("utf-8")
-        transcript = Path(self.path_for(mid, "transcricao.txt"))
-        staged_text = transcript.with_suffix(".partial")
-        staged_text.write_bytes(export)
-        staged_text.replace(transcript)
-        sidecar = Path(self.path_for(mid, "transcript.json"))
-        temporary = sidecar.with_suffix(".partial")
-        temporary.write_text(json.dumps({
-            "segments": rows, "original_text": source["transcript_original"],
-            "normalized_text": source["transcript_normalized"], "audio": source["audio"],
-            "normalization": source["normalization"], "language_spans": source["language_spans"],
-            "text_assembly_complete": source["text_assembly_complete"],
-            "text_export_sha256": hashlib.sha256(export).hexdigest(),
-        }, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(sidecar)
-        self.bus.publish({"type": "transcript", "lines": lines,
-                          "partial": not source["text_assembly_complete"]})
-
-    def process_audio(self, path, mid, display, lang, work):
-        rows, duration = mover.run_audio(
-            Path(path), work, mid, self.cancel, self._stage,
-            lambda rows, source: self._publish(mid, rows, source),
+        transcript = self.files(mid).file("transcricao.txt")
+        sidecar = self.files(mid).file("transcript.json")
+        write_json(
+            sidecar,
+            {
+                "schema_version": 2,
+                "source_work": work.name,
+                "segments": rows,
+                "display_turns": display_rows,
+                "original_text": source["transcript_original"],
+                "normalized_text": source["transcript_normalized"],
+                "audio": source["audio"],
+                "normalization": source["normalization"],
+                "language_spans": source["language_spans"],
+                "text_assembly_complete": source["text_assembly_complete"],
+                "timestamp_complete": source.get("timestamp_complete", True),
+                "text_export_sha256": hashlib.sha256(export).hexdigest(),
+            },
         )
-        self.finish(mid, rows, lang, display, duration, work)
+        atomic_bytes(transcript, export)
+        self.bus.publish(
+            {
+                "type": "transcript",
+                "lines": lines,
+                "partial": not source["text_assembly_complete"]
+                or not source.get("timestamp_complete", True),
+            }
+        )
 
-    def job_file(self, path, display, lang):
-        mid = f"{safe_name(os.path.splitext(display)[0])}_{stamp()}"
+    def process_audio(self, path, mid, display, lang, work, policy=DEFAULT_POLICY):
+        from mover_product_audio import run_audio
+
+        rows, duration = run_audio(
+            Path(path),
+            work,
+            mid,
+            self.cancel,
+            self._stage,
+            lambda rows, source: self._publish(mid, rows, source, work),
+            storage=Path(self.out_dir),
+            language=self.files(mid).preferences().get("meeting_language", "auto"),
+        )
+        self.files(mid).set_preferences(
+            duration_seconds=duration, recovery_pending=False
+        )
+        self.finish(mid, rows, lang, display, duration, work, policy)
+
+    def job_file(self, path, display, lang, policy=DEFAULT_POLICY, declared="auto"):
+        mid = meeting_id(Path(display).stem)
+        self.files(mid).set_preferences(
+            meeting_language=declared, content_kind=policy_kind(policy), source=display
+        )
         self.bus.phase("decoding", id=mid)
         try:
             with mover.gpu_slot(mover.source_root()):
-                self.process_audio(path, mid, display, lang, self._work(mid))
-        finally:
+                self.process_audio(path, mid, display, lang, self._work(mid), policy)
+        except BaseException as error:
+            from mover_recovery import preserve_failed_upload
+
+            recovery = preserve_failed_upload(path, self.out_dir, type(error).__name__)
+            if recovery:
+                log.warning("Upload recuperável: %s", recovery)
+                receipt = Path(self.out_dir) / "_recovery" / f"{recovery}.json"
+                write_json(
+                    receipt,
+                    {
+                        **read_json(receipt),
+                        "content_kind": policy_kind(policy),
+                        "meeting_language": declared,
+                        "original_upload_name": display,
+                    },
+                )
+                self.bus.publish({"type": "upload_recovery", "recovery_id": recovery})
+            raise
+        else:
             Path(path).unlink(missing_ok=True)
 
-    def job_mic(self, device, lang):
+    def job_mic(self, device, lang, policy=DEFAULT_POLICY, declared="auto"):
+        mid = meeting_id("reuniao")
+        files = self.files(mid)
+        files.set_preferences(
+            meeting_language=declared,
+            content_kind=policy_kind(policy),
+            source="microfone",
+            recovery_pending=True,
+        )
+        recording = files.file("gravacao.wav")
+        recorder = RecordingOnly(device, lambda _: None, self.cfg, str(recording))
+        if isinstance(recorder, core.MicRecorder):
+            recorder.meter = lambda level, silent: self.bus.publish(
+                {"type": "meter", "level": level, "silent": silent}
+            )
+        self.rec = recorder
+        self.bus.phase(
+            "recording",
+            id=mid,
+            device="audio",
+            rec_started=datetime.datetime.now().isoformat(timespec="seconds"),
+        )
+        self.bus.status("Gravando áudio. A transcrição começa depois de parar.")
         try:
-            import sounddevice  # noqa: F401
-        except ImportError as exc:
-            raise RuntimeError("Microfone indisponível: sounddevice não está instalado neste ambiente.") from exc
-        mid = f"reuniao_{stamp()}"
-        work = self._work(mid)
-        recording = self.path_for(mid, "gravacao.wav")
-        chunk_queue = queue.Queue()
-        self.bus.phase("loading", id=mid)
+            capture_wav(recorder, self.cancel)
+        finally:
+            self.rec = None
+        if recording.is_file():
+            with wave.open(str(recording), "rb") as audio:
+                duration = audio.getnframes() / audio.getframerate()
+            files.set_preferences(duration_seconds=duration)
+        if self.cancel.is_set():
+            raise Cancelled()
         with mover.gpu_slot(mover.source_root()):
-            with mover.provisional_transcriber(work, self.cancel, self.cfg) as decode:
-                self.rec = core.MicRecorder(device, chunk_queue.put, self.cfg, recording)
-                try:
-                    self.rec.start()
-                    self.bus.phase("recording", device="cuda",
-                                   rec_started=datetime.datetime.now().isoformat(timespec="seconds"))
-                    self.bus.status("Transcrição provisória. Ao parar, M02/W04 revisará o áudio gravado.")
-                    with open(self.path_for(mid, "transcricao.txt"), "w", encoding="utf-8") as stream:
-                        while True:
-                            if self.cancel.is_set():
-                                raise Cancelled()
-                            try:
-                                item = chunk_queue.get(timeout=0.2)
-                            except queue.Empty:
-                                continue
-                            if item is None:
-                                break
-                            for line in decode(*item):
-                                stream.write(line + "\n")
-                                stream.flush()
-                                self.bus.publish({"type": "line", "line": line})
-                finally:
-                    self.rec.stop()
-                    if self.rec.thread:
-                        self.rec.thread.join(timeout=10)
-                    self.rec = None
-            self.process_audio(recording, mid, "microfone", lang, work)
+            self.process_audio(
+                recording, mid, "microfone", lang, self._work(mid), policy
+            )
 
     def stop_mic(self):
-        if not self.rec:
+        rec = self.rec
+        if not rec:
             raise HTTPException(409, "Nenhuma gravação em andamento.")
-        self.rec.stop()
         self.bus.phase("stopping")
-        self.bus.status("Parando… transcrevendo o restante do áudio.")
+        self.bus.status("Parando e salvando o áudio…")
+        rec.stop()
 
     # ---- transcrição existente (.txt enviado ou do histórico)
-    def job_txt(self, mid, lang, fonte):
+    def job_txt(self, mid, lang, fonte, policy=DEFAULT_POLICY):
         transcript = Path(self.path_for(mid, "transcricao.txt")).read_bytes()
-        lines = [line for line in transcript.decode("utf-8-sig").splitlines() if line.strip()]
+        lines = [
+            line for line in transcript.decode("utf-8-sig").splitlines() if line.strip()
+        ]
+        files = self.files(mid)
         self.bus.phase("loaded", id=mid)
-        for ln in lines:
-            self.bus.publish({"type": "line", "line": ln})
         m = LINE_RE.match(lines[-1]) if lines else None
-        dur = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else 0
-        sidecar = Path(self.path_for(mid, "transcript.json"))
-        saved = json.loads(sidecar.read_bytes()) if sidecar.is_file() else None
-        if saved and saved.get("text_export_sha256") in (None, hashlib.sha256(transcript).hexdigest()):
+        fallback = int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else 0
+        previous = files.original(files.version()) or {}
+        old_duration = metadata(previous).get("duracao")
+        match = LINE_RE.match(f"[{old_duration}]") if old_duration else None
+        if match:
+            fallback = int(match[1]) * 3600 + int(match[2]) * 60 + int(match[3])
+        dur = files.preferences().get("duration_seconds", fallback)
+        saved = read_json(files.file("transcript.json"))
+        if saved and saved.get("text_export_sha256") in (
+            None,
+            hashlib.sha256(transcript).hexdigest(),
+        ):
             rows = saved["segments"]
-            self.bus.phase("loaded", transcript_partial=not saved.get("text_assembly_complete", True))
+            lines = turn_lines(
+                saved.get("display_turns", rows),
+                files.edits()["names"],
+                merge="display_turns" not in saved,
+            )
+            partial = not saved.get("text_assembly_complete", True) or not saved.get(
+                "timestamp_complete", True
+            )
         else:
             rows = mover.import_rows(lines)
+            partial = False
+        self.bus.publish({"type": "transcript", "lines": lines, "partial": partial})
         with mover.gpu_slot(mover.source_root()):
-            self.finish(mid, rows, lang, fonte, dur, self._work(mid))
+            self.finish(mid, rows, lang, fonte, dur, self._work(mid), policy)
 
     # ---- ata
-    def finish(self, mid, rows, lang, fonte, dur, work):
+    def finish(self, mid, rows, lang, fonte, dur, work, policy=DEFAULT_POLICY):
         if not rows:
             self.bus.status("Nenhuma fala reconhecida.")
             self.bus.phase("empty")
             return
-        ok, msg = mover.runtime_status()
+        ok, msg = (
+            product_runtime_status()
+            if isinstance(policy, CorrectedMode) and policy.release
+            else mover.runtime_status()
+        )
         if not ok:
             raise core.LLMError(f"Transcrição salva, mas a ata não foi gerada: {msg}")
         self.bus.phase("ata")
         self.bus.status("O modelo local está lendo a transcrição…", progress=None)
-        ata = generate_minutes(rows, lang, work, self.cancel, self.bus.status)
-        meta = {"data": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
-                "fonte": fonte, "duracao": hms(dur), "idioma": lang}
-        md = core.render_md(ata, lang, meta)
-        with open(self.path_for(mid, "ata.md"), "w", encoding="utf-8") as f:
-            f.write(md)
-        with open(self.path_for(mid, "ata.json"), "w", encoding="utf-8") as f:
-            json.dump({"meta": meta, **ata}, f, ensure_ascii=False, indent=2)
-        self.bus.publish({"type": "ata", "ata": {"meta": meta, **ata}, "md": md, "id": mid})
-        self.bus.status("Arquivos salvos na pasta das atas.", progress=1.0)
-        self.bus.phase("done")
+        if isinstance(policy, CorrectedMode):
+            from mover_minutes import LANGUAGES, minutes_server
+            from mover_minutes_v3 import detailed_corrected, seeded_sampling, serialize
+            from mover_representation import CORRECTED, build_evidence, sidecar_paths
+
+            asr = work / "asr.json"
+            turns = work / "diarization.json"
+            saved_sidecars = False
+            if not asr.is_file() and self.files(mid).file("transcript.json").is_file():
+                saved_sidecars = True
+                saved_path = self.files(mid).file("transcript.json")
+                saved = read_json(saved_path)
+                if saved["segments"] != rows:
+                    raise ValueError(
+                        "Os dados salvos não correspondem à transcrição ativa."
+                    )
+                relative = saved.get("source_work")
+                if relative is None:
+                    asr, turns = sidecar_paths(saved_path)
+                else:
+                    if (
+                        not isinstance(relative, str)
+                        or Path(relative).name != relative
+                        or not relative.startswith(mid + "-")
+                    ):
+                        raise ValueError("Artefato de origem inválido.")
+                    original_dir = saved_path.parent / relative
+                    asr, turns = (
+                        original_dir / "asr.json",
+                        original_dir / "diarization.json",
+                    )
+            original, attribution = None, None
+            if saved_sidecars or asr.exists() or turns.exists():
+                if asr.parent.is_symlink() or asr.parent.is_junction():
+                    raise ValueError("Artefato de origem inválido.")
+                original = read_json(
+                    asr, schema_versions=(1, "beta-transcription-result-v1")
+                )
+                diarization = read_json(turns)
+                if (
+                    not original
+                    or not diarization
+                    or not isinstance(diarization.get("activities"), list)
+                ):
+                    raise ValueError("Artefatos de origem incompletos.")
+                attribution = diarization["activities"]
+            evidence = build_evidence(rows, CORRECTED, asr=original, turns=attribution)
+            if policy.release:
+                from mover_release_minutes import run
+
+                items, title, report = run(
+                    evidence,
+                    LANGUAGES.get(lang, lang),
+                    work,
+                    self.cancel,
+                    self.bus.status,
+                    policy_kind(policy),
+                )
+            else:
+                with minutes_server(
+                    work, self.cancel, policy.policy.temperature
+                ) as server:
+                    seed = seeded_sampling(server, work)
+                    items, title, report = detailed_corrected(
+                        server,
+                        evidence,
+                        LANGUAGES.get(lang, lang),
+                        work,
+                        self.bus.status,
+                        policy.policy,
+                        ledger_only=policy.ledger_only,
+                    )
+                report["sampling_seed"] = seed
+            ata = serialize(items, title, report, evidence)
+            if policy.release:
+                ata.update(
+                    minutes_architecture=report["minutes_architecture"],
+                    model_runtime=report["model"],
+                    coverage={
+                        key: report.get(key)
+                        for key in (
+                            "source_spans",
+                            "processed_source_spans",
+                            "extraction_status",
+                            "overview_status",
+                        )
+                    },
+                    generated_overview=next(
+                        (item for item in items if item["category"] == "summary"), None
+                    ),
+                )
+            ata["representation"] = CORRECTED
+        else:
+            ata = generate_minutes(
+                rows, lang, work, self.cancel, self.bus.status, policy
+            )
+        files = self.files(mid)
+        prefs = files.preferences()
+        meta = {
+            "data": datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
+            "fonte": fonte,
+            "duracao": hms(dur),
+            "duration_seconds": dur,
+            "idioma": lang,
+            "content_kind": policy_kind(policy),
+            "meeting_language": prefs.get("meeting_language", "auto"),
+        }
+        revision = files.publish({"meta": meta, **ata})
+        files.set_preferences(content_kind=policy_kind(policy), duration_seconds=dur)
+        displayed = files.display(revision)
+        self.bus.publish(
+            {
+                "type": "ata",
+                "ata": displayed,
+                "md": render_minutes(displayed),
+                "id": mid,
+                "files": available_files(files, revision),
+            }
+        )
+        partial = ata.get("generation_status") == "partial" or displayed.get(
+            "transcript_partial"
+        )
+        self.bus.status(
+            "Ata parcial salva. Revise os trechos e as evidências."
+            if partial
+            else "Arquivos salvos na pasta das atas.",
+            progress=1.0,
+        )
+        self.bus.phase("partial" if partial else "done")
 
     # ---- histórico
     def history(self):
-        items = []
-        for name in os.listdir(self.out_dir):
-            if not name.endswith("_transcricao.txt"):
+        result = []
+        damaged = 0
+        for path in Path(self.out_dir).glob("*_transcricao.txt"):
+            if path.is_symlink():
                 continue
-            mid = name[: -len("_transcricao.txt")]
-            tp = os.path.join(self.out_dir, name)
-            jp = os.path.join(self.out_dir, f"{mid}_ata.json")
-            item = {"id": mid, "titulo": None, "data": None, "duracao": None, "fonte": None,
-                    "has_ata": os.path.exists(jp), "mtime": os.path.getmtime(tp)}
-            if item["has_ata"]:
-                try:
-                    with open(jp, encoding="utf-8") as f:
-                        d = json.load(f)
-                    meta = d.get("meta", {})
-                    item.update(titulo=d.get("titulo"), data=meta.get("data"),
-                                duracao=meta.get("duracao"), fonte=meta.get("fonte"))
-                except Exception:
-                    pass
-            items.append(item)
-        items.sort(key=lambda x: x["mtime"], reverse=True)
-        return items
+            mid = path.name.removesuffix("_transcricao.txt")
+            try:
+                files = self.files(mid)
+                revision = files.version()
+                data = files.original(revision) or {}
+                rows = files.rows()
+                if not isinstance(rows, list) or any(
+                    not isinstance(row, dict) for row in rows
+                ):
+                    raise ValueError("Invalid transcript rows.")
+                files.edits()
+                files.preferences()
+                if revision and not data:
+                    raise ValueError("Missing minutes revision.")
+                meta = metadata(data)
+                stat = path.stat()
+            except (HTTPException, OSError, ValueError, TypeError, KeyError):
+                damaged += 1
+                continue
+            result.append(
+                {
+                    "id": mid,
+                    "titulo": data.get("titulo"),
+                    "data": meta.get("data"),
+                    "duracao": meta.get("duracao"),
+                    "fonte": meta.get("fonte"),
+                    "has_ata": bool(data),
+                    "mtime": stat.st_mtime,
+                }
+            )
+        self.damaged_meetings = damaged
+        return sorted(result, key=lambda item: item["mtime"], reverse=True)
 
-    def meeting(self, mid):
-        tp = self.path_for(mid, "transcricao.txt")
-        if not os.path.exists(tp):
+    def meeting(self, mid, revision=None):
+        files = self.files(mid)
+        transcript = files.file("transcricao.txt")
+        if not transcript.is_file():
             raise HTTPException(404, "Reunião não encontrada.")
-        with open(tp, encoding="utf-8") as f:
-            lines = [ln.rstrip("\n") for ln in f if ln.strip()]
-        ata = md = None
-        jp, mp = self.path_for(mid, "ata.json"), self.path_for(mid, "ata.md")
-        if os.path.exists(jp):
-            with open(jp, encoding="utf-8") as f:
-                ata = json.load(f)
-        if os.path.exists(mp):
-            with open(mp, encoding="utf-8") as f:
-                md = f.read()
-        files = [k for k in sorted(FILE_KINDS) if os.path.exists(self.path_for(mid, k))]
-        sidecar = Path(self.path_for(mid, "transcript.json"))
-        partial = sidecar.is_file() and not json.loads(sidecar.read_bytes()).get("text_assembly_complete", True)
-        return {"id": mid, "lines": lines, "ata": ata, "md": md, "files": files,
-                "transcript_partial": partial}
+        revisions = files.revisions()
+        if revision and revision not in revisions:
+            raise HTTPException(404, "Versão não encontrada.")
+        revision = revision or files.version()
+        edits = files.edits()
+        saved = read_json(files.file("transcript.json"), {})
+        rows = saved.get("segments", [])
+        lines = (
+            turn_lines(
+                saved.get("display_turns", rows),
+                edits["names"],
+                merge="display_turns" not in saved,
+            )
+            if rows
+            else transcript.read_text(encoding="utf-8-sig").splitlines()
+        )
+        ata = files.display(revision)
+        return {
+            "id": mid,
+            "lines": lines,
+            "ata": ata,
+            "md": render_minutes(ata) if ata else None,
+            "files": available_files(files, revision),
+            "revision": revision,
+            "revisions": revisions,
+            "edit_token": edits["token"],
+            "speaker_names": edits["names"],
+            "speakers": sorted(
+                {row.get("speaker_id") for row in rows if row.get("speaker_id")}
+            ),
+            "manual_actions": edits["actions"].get(revision, {}),
+            "manual_added": edits.get("added", {}).get(revision, []),
+            "manual_removed": edits.get("removed", {}).get(revision, []),
+            "manual_confirmed": edits.get("confirmed", {}).get(revision, []),
+            "original_actions": (files.original(revision) or {}).get("acoes", []),
+            "content_kind": files.preferences().get(
+                "content_kind", metadata(ata or {}).get("content_kind", "auto")
+            ),
+            "meeting_language": files.preferences().get("meeting_language", "auto"),
+            "transcript_partial": not saved.get("text_assembly_complete", True)
+            or not saved.get("timestamp_complete", True),
+            "source_turns": saved.get("display_turns", rows),
+        }
+
+
+def policy_kind(policy):
+    return (policy.policy if isinstance(policy, CorrectedMode) else policy).content_kind
+
+
+def available_files(files, revision):
+    kinds = [
+        kind
+        for kind in FILE_KINDS - {"ata.json", "ata.md"}
+        if files.file(kind).is_file()
+    ]
+    if revision and files.original(revision):
+        kinds += ["ata.json", "ata.md", "ata.pdf", "ata.docx"]
+    return sorted(kinds)
+
+
+EXPORT_LABELS = {
+    "português": (
+        "Falantes nas evidências",
+        "Campos editados manualmente",
+        "Ação",
+        "Atribuição incerta",
+        {"prazo": "prazo", "tarefa": "tarefa", "responsavel": "responsável"},
+    ),
+    "English": (
+        "Speakers in evidence",
+        "Manually edited fields",
+        "Action",
+        "Uncertain attribution",
+        {"prazo": "deadline", "tarefa": "task", "responsavel": "owner"},
+    ),
+    "中文": (
+        "证据中的发言人",
+        "手动编辑的字段",
+        "行动项",
+        "发言人未确认",
+        {"prazo": "截止日期", "tarefa": "任务", "responsavel": "负责人"},
+    ),
+}
+
+
+def render_minutes(ata):
+    meta = {"data": "", "fonte": "", "duracao": "", **metadata(ata)}
+    lang = meta.get("idioma") or "português"
+    evidence_title, edit_title, action_label, uncertain_label, field_labels = (
+        EXPORT_LABELS.get(lang, EXPORT_LABELS["português"])
+    )
+    fallback_title = {"English": "Meeting minutes", "中文": "会议纪要"}.get(
+        lang, "Ata de reunião"
+    )
+    md = core.render_md(
+        {**ata, "titulo": ata.get("titulo") or fallback_title}, lang, meta
+    )
+    if ata.get("publication_status") == "final":
+        reviewed = {
+            "English": "Final · human reviewed",
+            "中文": "定稿 · 已人工审核",
+        }.get(lang, "Final · revisada por uma pessoa")
+        md = f"**{reviewed}**\n\n" + md
+    if ata.get("minutes_architecture") == "mover-e11-d-sequential-unvalidated-v1":
+        extension = {
+            "English": "Long meeting · unvalidated sequential extraction",
+            "中文": "长会议 · 顺序提取尚未验证",
+        }.get(lang, "Reunião longa · extração sequencial ainda não validada")
+        md = f"**{extension}**\n\n" + md
+    entries = {
+        **dict.fromkeys(ata.get("uncertain_evidence", []), uncertain_label),
+        **ata.get("evidence_participants", {}),
+    }
+    if entries:
+        md += f"\n## {evidence_title}\n" + "".join(
+            f"- {identifier} — {name}\n" for identifier, name in entries.items()
+        )
+    manual_fields = [
+        f"- {action_label} {index}: {', '.join(field_labels.get(key, key) for key in action['manual_fields'])}\n"
+        for index, action in enumerate(ata.get("acoes", []), 1)
+        if action.get("manual_fields")
+    ]
+    if manual_fields:
+        md += f"\n## {edit_title}\n" + "".join(manual_fields)
+    return md
 
 
 # --------------------------------------------------------------------------- API
@@ -347,6 +838,8 @@ cfg = core.load_config()
 PORT = int(cfg.get("web_port", 8765))
 bus = Bus()
 runner = Runner(cfg, bus)
+
+
 @asynccontextmanager
 async def lifespan(_api):
     try:
@@ -355,7 +848,9 @@ async def lifespan(_api):
         await asyncio.to_thread(runner.shutdown)
 
 
-api = FastAPI(title="Meeting Assistant", docs_url=None, redoc_url=None, lifespan=lifespan)
+api = FastAPI(
+    title="Meeting Assistant", docs_url=None, redoc_url=None, lifespan=lifespan
+)
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 
 
@@ -377,22 +872,56 @@ def lang_ok(lang):
 
 @api.get("/")
 def index():
-    return FileResponse(os.path.join(WEB_DIR, "index.html"), headers={"Cache-Control": "no-store"})
+    return FileResponse(
+        os.path.join(WEB_DIR, "index.html"), headers={"Cache-Control": "no-store"}
+    )
+
+
+def product_runtime_status():
+    from mover_release_minutes import deployment
+
+    try:
+        _, label, record = deployment()
+        return (
+            (True, f"{label} · llama.cpp b12464 Vulkan")
+            if record
+            else mover.runtime_status()
+        )
+    except (OSError, ValueError, KeyError):
+        return (
+            False,
+            "Verifique MOVER_MINUTES_PROFILE (qwen35-9b, qwen35-4b ou legacy-qwen3-4b) e execute o preflight de artefatos.",
+        )
 
 
 @api.get("/api/info")
 def info():
-    ok, msg = mover.runtime_status()
+    from mover_release_minutes import deployment
+
+    ok, msg = product_runtime_status()
+    try:
+        _, model, _ = deployment()
+    except (OSError, ValueError, KeyError):
+        model = "LLM indisponível"
     try:
         devs, default = core.list_input_devices()
         mics = [{"id": i, "name": n} for i, n in devs]
     except Exception as e:
         log.warning("microfones: %s", e)
         mics, default = [], None
-    return {"llama_cpp": {"ok": ok, "msg": msg}, "mics": mics, "default_mic": default,
-            "languages": list(LABELS), "ata_language": cfg["ata_language"],
-            "llm_model": "Qwen3-4B Q4_K_M", "whisper_model": "M02 Large-v3-Turbo",
-            "out_dir": runner.out_dir, "busy": runner.busy}
+    return {
+        "llama_cpp": {"ok": ok, "msg": msg},
+        "mics": mics,
+        "default_mic": default,
+        "languages": list(LABELS),
+        "ata_language": cfg["ata_language"],
+        "llm_model": model,
+        "whisper_model": "M02 Large-v3-Turbo",
+        "out_dir": runner.out_dir,
+        "busy": runner.busy,
+        "storage_warning": runner.storage_warning,
+        "meeting_language": meeting_language(cfg.get("meeting_language", "auto")),
+    }
 
 
 @api.get("/api/events")
@@ -414,49 +943,203 @@ async def events(request: Request):
         finally:
             bus.unsubscribe(loop, q)
 
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
-async def save_body(request, dest, limit):
+UPLOAD_IDLE_SECONDS = 30
+DISK_RESERVE = 64 * 1024**2
+
+
+def check_disk_space(path, needed):
+    if shutil.disk_usage(path).free < needed + DISK_RESERVE:
+        raise HTTPException(507, "Espaço insuficiente para salvar o arquivo.")
+
+
+async def next_upload_chunk(chunks, cancel):
+    task = asyncio.create_task(chunks.__anext__())
+    deadline = asyncio.get_running_loop().time() + UPLOAD_IDLE_SECONDS
+    try:
+        while True:
+            if cancel and cancel.is_set():
+                raise HTTPException(409, "Upload cancelado.")
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise HTTPException(408, "Upload interrompido por inatividade.")
+            done, _ = await asyncio.wait({task}, timeout=min(remaining, 0.25))
+            if done:
+                return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+def upload_directory(root):
+    folder = Path(root) / "_uploads"
+    if folder.is_symlink() or folder.is_junction():
+        raise ValueError("Pasta de upload inválida.")
+    return folder
+
+
+def upload_journal(root, filename, kind, **preferences):
+    folder = upload_directory(root)
+    folder.mkdir(exist_ok=True)
+    identifier = meeting_id("upload")
+    receipt = folder / f"{identifier}.json"
+    write_json(
+        receipt, {"schema_version": 1, "kind": kind, "file": filename, **preferences}
+    )
+    return receipt
+
+
+async def save_body(request, dest, limit, *, cancel=None, journal=None):
+    dest = Path(dest)
     size = 0
-    with open(dest, "wb") as f:
-        async for chunk in request.stream():
-            size += len(chunk)
-            if size > limit:
-                f.close()
-                os.remove(dest)
-                raise HTTPException(413, "Arquivo grande demais.")
-            f.write(chunk)
-    if size == 0:
-        os.remove(dest)
-        raise HTTPException(400, "Arquivo vazio.")
+    declared = getattr(request, "headers", {}).get("content-length")
+    if declared and (not declared.isdecimal() or int(declared) > limit):
+        raise HTTPException(413, "Tamanho de upload inválido.")
+    check_disk_space(dest.parent, int(declared or 0))
+    if journal:
+        temporary = journal.with_suffix(".part")
+        stream = temporary.open("xb")
+    else:
+        fd, temporary = tempfile.mkstemp(
+            prefix=".upload-", suffix=".part", dir=dest.parent
+        )
+        temporary = Path(temporary)
+        stream = os.fdopen(fd, "wb")
+    try:
+        with stream:
+            chunks = request.stream().__aiter__()
+            while True:
+                if cancel and cancel.is_set():
+                    raise HTTPException(409, "Upload cancelado.")
+                try:
+                    chunk = await next_upload_chunk(chunks, cancel)
+                except StopAsyncIteration:
+                    break
+                except TimeoutError as exc:
+                    raise HTTPException(
+                        408, "Upload interrompido por inatividade."
+                    ) from exc
+                if cancel and cancel.is_set():
+                    raise HTTPException(409, "Upload cancelado.")
+                check_disk_space(dest.parent, len(chunk))
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, "Arquivo grande demais.")
+                stream.write(chunk)
+            if size == 0:
+                raise HTTPException(400, "Arquivo vazio.")
+            if declared is not None and size != int(declared):
+                raise HTTPException(400, "Upload incompleto.")
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Windows rename refuses to replace an existing destination.
+        temporary.rename(dest)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 @api.post("/api/jobs/audio")
-async def job_audio(request: Request, name: str, lang: str):
+async def job_audio(
+    request: Request,
+    name: str,
+    lang: str,
+    content_kind: str = "auto",
+    representation: str | None = None,
+    ledger_only: bool = False,
+    declared: str = "auto",
+):
     lang_ok(lang)
-    if runner.busy:
-        raise HTTPException(409, "Já existe um processamento em andamento.")
-    up_dir = os.path.join(runner.out_dir, "_uploads")
-    os.makedirs(up_dir, exist_ok=True)
+    meeting_language(declared)
+    policy = minutes_policy(
+        content_kind,
+        detail="detailed",
+        representation=representation,
+        ledger_only=ledger_only,
+    )
+    up_dir = upload_directory(runner.out_dir)
     display = os.path.basename(name) or "audio"
-    dest = os.path.join(up_dir, f"{stamp()}_{safe_name(display)}")
-    await save_body(request, dest, 4 * 1024 ** 3)
-    runner.start("file", display, runner.job_file, dest, display, lang)
+    suffix = Path(display).suffix
+    if not re.fullmatch(r"\.[A-Za-z0-9]{1,10}", suffix):
+        suffix = ".audio"
+    dest = up_dir / (meeting_id("input") + suffix)
+    runner.reserve()
+    journal = None
+
+    def process():
+        try:
+            runner.job_file(dest, display, lang, policy, declared)
+        finally:
+            if not dest.exists():
+                journal.unlink(missing_ok=True)
+
+    try:
+        journal = upload_journal(
+            runner.out_dir,
+            dest.name,
+            "audio",
+            original_upload_name=display,
+            content_kind=content_kind,
+            meeting_language=declared,
+        )
+        await save_body(
+            request, dest, 4 * 1024**3, cancel=runner.cancel, journal=journal
+        )
+        runner.start("file", display, process, reserved=True)
+    except BaseException:
+        if journal and not dest.is_file():
+            journal.unlink(missing_ok=True)
+        runner.release()
+        raise
     return {"ok": True}
 
 
 @api.post("/api/jobs/txt")
-async def job_txt(request: Request, name: str, lang: str):
+async def job_txt(
+    request: Request,
+    name: str,
+    lang: str,
+    content_kind: str = "auto",
+    detail: str = "detailed",
+    representation: str | None = None,
+    ledger_only: bool = False,
+    declared: str = "auto",
+):
     lang_ok(lang)
-    if runner.busy:
-        raise HTTPException(409, "Já existe um processamento em andamento.")
+    meeting_language(declared)
+    policy = minutes_policy(
+        content_kind, detail, representation=representation, ledger_only=ledger_only
+    )
     display = os.path.basename(name) or "transcricao.txt"
-    stem = re.sub(r"_transcricao$", "", os.path.splitext(display)[0])
-    mid = f"{safe_name(stem)}_{stamp()}"
-    await save_body(request, runner.path_for(mid, "transcricao.txt"), 50 * 1024 ** 2)
-    runner.start("txt", display, runner.job_txt, mid, lang, display)
+    mid = meeting_id(Path(display).stem)
+    runner.reserve()
+    journal = None
+    try:
+        dest = Path(runner.path_for(mid, "transcricao.txt"))
+        journal = upload_journal(
+            runner.out_dir, dest.name, "text", original_upload_name=display
+        )
+        await save_body(
+            request, dest, 50 * 1024**2, cancel=runner.cancel, journal=journal
+        )
+        runner.files(mid).set_preferences(
+            content_kind=content_kind, meeting_language=declared, source=display
+        )
+        journal.unlink()
+        runner.start(
+            "txt", display, runner.job_txt, mid, lang, display, policy, reserved=True
+        )
+    except BaseException:
+        if journal:
+            journal.unlink(missing_ok=True)
+        runner.release()
+        raise
     return {"ok": True}
 
 
@@ -465,9 +1148,29 @@ async def job_mic(request: Request):
     body = await request.json()
     lang = lang_ok(body.get("lang", cfg["ata_language"]))
     device = body.get("device")
-    if not isinstance(device, int):
+    if type(device) is not int:
         raise HTTPException(400, "Selecione um microfone.")
-    runner.start("mic", "microfone", runner.job_mic, device, lang)
+    try:
+        devices, _ = core.list_input_devices()
+    except (OSError, ImportError) as exc:
+        raise HTTPException(503, "Microfone indisponível neste ambiente.") from exc
+    if device not in {identifier for identifier, _ in devices}:
+        raise HTTPException(400, "O dispositivo selecionado não está disponível.")
+    policy = minutes_policy(
+        body.get("content_kind", "auto"),
+        body.get("detail", "detailed"),
+        representation=body.get("representation"),
+        ledger_only=body.get("ledger_only", False),
+    )
+    runner.start(
+        "mic",
+        "microfone",
+        runner.job_mic,
+        device,
+        lang,
+        policy,
+        meeting_language(body.get("declared", "auto")),
+    )
     return {"ok": True}
 
 
@@ -494,11 +1197,45 @@ async def job_regen(request: Request):
         raise HTTPException(404, "Transcrição não encontrada.")
     fonte = mid
     try:
-        with open(runner.path_for(mid, "ata.json"), encoding="utf-8") as f:
-            fonte = json.load(f).get("meta", {}).get("fonte") or mid
+        files = runner.files(mid)
+        fonte = metadata(files.original(files.version()) or {}).get("fonte") or mid
     except (OSError, ValueError):
         pass
-    runner.start("regen", fonte, runner.job_txt, mid, lang, fonte)
+    runner.reserve()
+    try:
+        files = runner.files(mid)
+        edits = files.edits()
+        revision = files.version()
+        if body.get("revision") != revision or body.get("edit_token") != edits["token"]:
+            raise HTTPException(409, "Reabra a reunião antes de regerar.")
+        if edits["actions"].get(revision) and body.get("acknowledge_edits") is not True:
+            raise HTTPException(
+                409,
+                "Confirme a nova versão. As correções anteriores serão preservadas.",
+            )
+        previous = files.original(revision) or {}
+        policy = minutes_policy(
+            body.get("content_kind", files.preferences().get("content_kind", "auto")),
+            body.get("detail", "detailed"),
+            body.get("verify_claims", False),
+            body.get(
+                "representation",
+                None
+                if previous.get("minutes_architecture") or not previous
+                else previous.get("representation"),
+            ),
+            body.get(
+                "ledger_only",
+                not previous.get("minutes_architecture")
+                and previous.get("overview_status") == "disabled",
+            ),
+        )
+        runner.start(
+            "regen", fonte, runner.job_txt, mid, lang, fonte, policy, reserved=True
+        )
+    except BaseException:
+        runner.release()
+        raise
     return {"ok": True}
 
 
@@ -507,17 +1244,396 @@ def history():
     return runner.history()
 
 
-@api.get("/api/meetings/{mid}")
-def meeting(mid: str):
+@api.get("/api/history/status")
+def history_status():
+    runner.history()
+    return {"damaged": runner.damaged_meetings}
+
+
+@api.post("/api/meetings/{mid}/restore")
+async def restore_revision(mid: str, request: Request):
+    body = await request.json()
+    with runner.lock:
+        if runner.busy:
+            raise HTTPException(409, "Aguarde o trabalho em andamento.")
+        try:
+            runner.files(mid).restore(
+                body.get("revision"), body.get("current"), body.get("edit_token")
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
     return runner.meeting(mid)
 
 
+@api.get("/api/meetings/{mid}")
+def meeting(mid: str, revision: str | None = None):
+    return runner.meeting(mid, revision)
+
+
+@api.post("/api/meetings/{mid}/edits")
+async def update_edits(mid: str, request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Correções inválidas.")
+    with runner.lock:
+        if runner.busy:
+            raise HTTPException(409, "Aguarde o trabalho em andamento.")
+        files = runner.files(mid)
+        if not files.file("transcricao.txt").is_file():
+            raise HTTPException(404, "Reunião não encontrada.")
+        try:
+            files.update_edits(
+                body.get("revision"),
+                body.get("edit_token"),
+                body.get("names"),
+                body.get("actions"),
+                body.get("additions"),
+                body.get("removed"),
+                body.get("confirmed"),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return runner.meeting(mid)
+
+
+@api.post("/api/meetings/{mid}/finalize")
+async def finalize_minutes(mid: str, request: Request):
+    body = await request.json()
+    if (
+        not isinstance(body, dict)
+        or body.get("confirm_review") is not True
+        or body.get("unsaved_changes") is not False
+    ):
+        raise HTTPException(400, "Confirme a revisão humana da ata.")
+    with runner.lock:
+        if runner.busy:
+            raise HTTPException(409, "Aguarde o trabalho em andamento.")
+        try:
+            runner.files(mid).finalize(body.get("revision"), body.get("edit_token"))
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return runner.meeting(mid)
+
+
+@api.post("/api/meetings/{mid}/translate")
+async def translate_minutes(mid: str, request: Request):
+    from mover_delivery_translation import cached, generate_cached
+
+    body = await request.json()
+    files = runner.files(mid)
+    revision, target = body.get("revision"), lang_ok(body.get("language"))
+    if (
+        revision not in files.revisions()
+        or body.get("edit_token") != files.edits()["token"]
+    ):
+        raise HTTPException(409, "Reabra a revisão antes de traduzir.")
+    if metadata(files.original(revision)).get("idioma") == target:
+        return {"ata": files.display(revision), "cached": True}
+    old = cached(files, revision, target)
+    if old is not None:
+        return {"ata": old, "cached": True}
+    runner.reserve()
+    try:
+
+        def work():
+            with mover.gpu_slot(mover.source_root()):
+                return generate_cached(
+                    files, revision, target, runner._work(mid), runner.cancel
+                )
+
+        task = asyncio.create_task(asyncio.to_thread(work))
+        try:
+            translated = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            runner.cancel.set()
+            await task
+            raise
+        return {"ata": translated, "cached": False}
+    except Exception as exc:
+        raise HTTPException(
+            422, f"Tradução indisponível: {type(exc).__name__}. Revise a ata original."
+        ) from exc
+    finally:
+        runner.release()
+
+
 @api.get("/api/files/{mid}/{kind}")
-def download(mid: str, kind: str):
-    p = runner.path_for(mid, kind)
-    if not os.path.exists(p):
-        raise HTTPException(404, "Arquivo não encontrado.")
-    return FileResponse(p, filename=os.path.basename(p))
+def download(
+    mid: str, kind: str, revision: str | None = None, translation: str | None = None
+):
+    if kind not in FILE_KINDS | {"ata.pdf", "ata.docx"}:
+        raise HTTPException(400, "Arquivo inválido.")
+    if kind in {"ata.json", "ata.md", "ata.pdf", "ata.docx", "transcricao.txt"}:
+        item = runner.meeting(mid, revision)
+        if kind in item["files"]:
+            if translation and kind.startswith("ata."):
+                from mover_delivery_translation import cached
+
+                try:
+                    translated = cached(
+                        runner.files(mid), item["revision"], translation
+                    )
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+                if translated is None:
+                    raise HTTPException(409, "Tradução ausente ou desatualizada.")
+                item.update(ata=translated, md=render_minutes(translated))
+            if kind in {"ata.pdf", "ata.docx"}:
+                from mover_delivery_documents import docx_bytes, pdf_bytes
+
+                try:
+                    data = (
+                        docx_bytes(item["ata"])
+                        if kind == "ata.docx"
+                        else pdf_bytes(item["ata"], runner.out_dir)
+                    )
+                except Exception as exc:
+                    raise HTTPException(
+                        503, "Exportação indisponível. Verifique o conversor PDF local."
+                    ) from exc
+                return Response(
+                    data,
+                    media_type="application/pdf"
+                    if kind == "ata.pdf"
+                    else "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": f'attachment; filename="{kind}"'},
+                )
+            data = {
+                "ata.json": lambda: json.dumps(
+                    item["ata"], ensure_ascii=False, indent=2
+                ),
+                "ata.md": lambda: item["md"],
+                "transcricao.txt": lambda: "\n".join(item["lines"]) + "\n",
+            }[kind]()
+            return Response(
+                data,
+                media_type="application/json" if kind == "ata.json" else "text/plain",
+                headers={"Content-Disposition": f'attachment; filename="{kind}"'},
+            )
+    elif kind == "transcript.json":
+        files = runner.files(mid)
+        document = read_json(files.file(kind))
+        if document is not None:
+            return Response(
+                json.dumps(
+                    {**document, "speaker_names": files.edits()["names"]},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                media_type="application/json",
+                headers={
+                    "Content-Disposition": 'attachment; filename="transcript.json"'
+                },
+            )
+    else:
+        path = runner.path_for(mid, kind)
+        if os.path.isfile(path):
+            return FileResponse(path, filename=kind)
+    raise HTTPException(404, "Arquivo não encontrado.")
+
+
+def recovery_label(value):
+    return value if isinstance(value, str) and value.strip() else "Arquivo recuperado"
+
+
+def retained_audio():
+    root = Path(runner.out_dir)
+    recovery = root / "_recovery"
+    items = {}
+    if not recovery.is_symlink() and not recovery.is_junction():
+        for receipt in recovery.glob("*.json"):
+            if not REVISION.fullmatch(receipt.stem):
+                continue
+            try:
+                doc = read_json(receipt, {})
+                filename = doc.get("file")
+                if (
+                    not isinstance(filename, str)
+                    or not filename
+                    or Path(filename).name != filename
+                ):
+                    continue
+                path = recovery / filename
+                if (
+                    path.stem == receipt.stem
+                    and path.is_file()
+                    and not path.is_symlink()
+                    and not path.is_junction()
+                    and not doc.get("dismissed")
+                ):
+                    items[receipt.stem] = (
+                        path,
+                        recovery_label(doc.get("original_upload_name")),
+                        None,
+                        doc,
+                    )
+            except (OSError, ValueError, TypeError):
+                continue
+    for path in root.glob("*_meeting.json"):
+        if path.is_symlink() or path.is_junction():
+            continue
+        mid = path.name.removesuffix("_meeting.json")
+        try:
+            files = runner.files(mid)
+            recording = files.file("gravacao.wav")
+            prefs = files.preferences()
+            if (
+                prefs.get("recovery_pending")
+                and not prefs.get("recovery_dismissed")
+                and recording.is_file()
+            ):
+                items[mid] = (recording, "Microfone", mid, prefs)
+        except (OSError, ValueError, HTTPException):
+            continue
+    if not runner.busy:
+        items.update(interrupted_uploads(root))
+    return items
+
+
+def interrupted_uploads(root):
+    try:
+        folder = upload_directory(root)
+    except ValueError:
+        return {}
+    items = {}
+    for receipt in folder.glob("upload_*.json"):
+        key = receipt.stem
+        if not re.fullmatch(r"upload_[a-f0-9]{32}", key):
+            continue
+        try:
+            doc = read_json(receipt, {})
+            if doc.get("dismissed") or doc.get("kind") not in ("audio", "text"):
+                continue
+            name = doc.get("file")
+            if not isinstance(name, str) or not name or Path(name).name != name:
+                continue
+            complete = folder / name
+            partial = receipt.with_suffix(".part")
+            if (
+                doc["kind"] == "audio"
+                and re.fullmatch(r"input_[a-f0-9]{32}\.[A-Za-z0-9]{1,10}", name)
+                and complete.is_file()
+                and not complete.is_symlink()
+                and not complete.is_junction()
+            ):
+                path, resumable = complete, True
+            elif (
+                partial.is_file()
+                and not partial.is_symlink()
+                and not partial.is_junction()
+            ):
+                path, resumable = partial, False
+            else:
+                continue
+            items[key] = (
+                path,
+                recovery_label(doc.get("original_upload_name")),
+                None,
+                {**doc, "interrupted": True, "retryable": resumable},
+            )
+        except (OSError, ValueError, TypeError):
+            continue
+    return items
+
+
+def recovery_receipt(root, identifier, preferences):
+    folder = (
+        upload_directory(root)
+        if preferences.get("interrupted")
+        else Path(root) / "_recovery"
+    )
+    return folder / f"{identifier}.json"
+
+
+@api.get("/api/recovery")
+def recovery_list():
+    return [
+        {
+            "id": key,
+            "label": label,
+            "reprocessed": bool(prefs.get("reprocessed_meetings")),
+            "retryable": prefs.get("retryable", True),
+        }
+        for key, (_, label, _, prefs) in retained_audio().items()
+    ]
+
+
+@api.get("/api/recovery/{identifier}")
+def recovery_download(identifier: str):
+    item = retained_audio().get(identifier)
+    if not item:
+        raise HTTPException(404, "Áudio não encontrado.")
+    path, label, _, preferences = item
+    name = label if preferences.get("interrupted") else "audio-recuperado" + path.suffix
+    if not preferences.get("retryable", True):
+        name += ".partial"
+    return FileResponse(path, filename=name)
+
+
+@api.post("/api/recovery/{identifier}/dismiss")
+def recovery_dismiss(identifier: str):
+    with runner.lock:
+        if runner.busy:
+            raise HTTPException(409, "Aguarde o trabalho em andamento.")
+        item = retained_audio().get(identifier)
+        if not item:
+            raise HTTPException(404, "Áudio não encontrado.")
+        _, _, existing, preferences = item
+        if existing:
+            runner.files(existing).set_preferences(recovery_dismissed=True)
+        else:
+            receipt = recovery_receipt(runner.out_dir, identifier, preferences)
+            write_json(receipt, {**preferences, "dismissed": True})
+    return {"ok": True}
+
+
+@api.post("/api/recovery/{identifier}")
+async def recovery_retry(identifier: str, request: Request):
+    item = retained_audio().get(identifier)
+    if not item:
+        raise HTTPException(404, "Áudio não encontrado.")
+    path, label, existing, preferences = item
+    if not preferences.get("retryable", True):
+        raise HTTPException(409, "Upload incompleto. Apenas download está disponível.")
+    body = await request.json()
+    lang = lang_ok(body.get("lang", cfg["ata_language"]))
+    mid = existing or meeting_id("recuperacao")
+    files = runner.files(mid)
+    prefs = {**preferences, **files.preferences()}
+    policy = minutes_policy(
+        prefs.get("content_kind", body.get("content_kind", "auto")), representation=None
+    )
+    declared = meeting_language(
+        prefs.get("meeting_language", body.get("declared", "auto"))
+    )
+
+    def retry():
+        files.set_preferences(
+            source=label, content_kind=policy_kind(policy), meeting_language=declared
+        )
+        bus.phase("decoding", id=mid)
+        with mover.gpu_slot(mover.source_root()):
+            runner.process_audio(path, mid, label, lang, runner._work(mid), policy)
+        files.set_preferences(recovered_from=identifier)
+        if not existing:
+            receipt = recovery_receipt(runner.out_dir, identifier, preferences)
+            write_json(
+                receipt,
+                {
+                    **preferences,
+                    "reprocessed_meetings": [
+                        *preferences.get("reprocessed_meetings", []),
+                        mid,
+                    ],
+                },
+            )
+
+    runner.start("recovery", label, retry)
+    return {"ok": True}
 
 
 @api.post("/api/open-folder")

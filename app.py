@@ -21,6 +21,7 @@ import threading
 import traceback
 import wave
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -28,6 +29,9 @@ SR = 16000
 FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(APP_DIR, "meeting_assistant.log")
+MIC_PACKAGES = Path(APP_DIR) / ".venv" / "mic-packages"
+if MIC_PACKAGES.is_dir():
+    sys.path.insert(0, str(MIC_PACKAGES))
 
 # Em builds sem console, stdout/stderr são None e quebram tqdm/huggingface_hub.
 if sys.stdout is None:
@@ -168,7 +172,7 @@ class Transcriber:
         from faster_whisper import WhisperModel
 
         self.cfg = cfg
-        self.langs = [l.strip() for l in cfg["languages"] if l.strip()]
+        self.langs = [language.strip() for language in cfg["languages"] if language.strip()]
         model_name = resolve_whisper_model(cfg["whisper_model"])
         dev = cfg["device"]
         if dev == "auto":
@@ -198,7 +202,7 @@ class Transcriber:
         except Exception as e:
             log.warning("detect_language falhou: %s", e)
             return None
-        allowed = {l: p for l, p in probs if l in self.langs}
+        allowed = {language: probability for language, probability in probs if language in self.langs}
         return max(allowed, key=allowed.get) if allowed else None
 
     def _lang_runs(self, audio):
@@ -328,6 +332,8 @@ class MicRecorder:
         self.stream = None
         self.thread = None
         self.emitted = 0  # amostras (16 kHz) já enviadas
+        self.error = None
+        self.stream_lock = threading.Lock()
 
     def _cb(self, indata, frames, t, status):
         if status:
@@ -337,37 +343,46 @@ class MicRecorder:
     def start(self):
         import sounddevice as sd
 
+        sr = input_sample_rate(sd, self.device)
+        self.stream = sd.InputStream(
+            device=self.device, channels=1, samplerate=sr, dtype="float32",
+            blocksize=sr // 10, callback=self._cb,
+        )
+        self.in_sr = sr
         try:
-            self.stream = sd.InputStream(
-                device=self.device, channels=1, samplerate=SR, dtype="float32",
-                blocksize=SR // 10, callback=self._cb,
-            )
-            self.in_sr = SR
+            self.stream.start()
         except Exception:
-            sr = int(sd.query_devices(self.device, "input")["default_samplerate"])
-            self.stream = sd.InputStream(
-                device=self.device, channels=1, samplerate=sr, dtype="float32",
-                blocksize=sr // 10, callback=self._cb,
-            )
-            self.in_sr = sr
-        self.stream.start()
+            self.stop()
+            raise
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
     def stop(self):
-        self.stop_ev.set()
-        if self.stream is not None:
+        with self.stream_lock:
+            stream, self.stream = self.stream, None
             try:
-                self.stream.stop()
-                self.stream.close()
-            except Exception:
-                pass
+                if stream is not None:
+                    try:
+                        stream.stop()
+                    finally:
+                        stream.close()
+            finally:
+                self.stop_ev.set()
 
     def _loop(self):
-        wav = wave.open(self.wav_path, "wb")
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(SR)
+        try:
+            with wave.open(self.wav_path, "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(SR)
+                self._drain(wav)
+        except Exception as exc:
+            self.error = exc
+            log.exception("Erro na captura")
+        finally:
+            self.on_chunk(None)
+
+    def _drain(self, wav):
         buf, buf_len, buf_peak = [], 0, 0.0
         floor = None  # piso de ruído: cai na hora, sobe devagar (~2x a cada 2 min)
         silent_run = 0.0
@@ -381,35 +396,29 @@ class MicRecorder:
                 self.emitted += len(audio)
             buf, buf_len, buf_peak = [], 0, 0.0
 
-        try:
-            while not (self.stop_ev.is_set() and self.q.empty()):
-                try:
-                    block = self.q.get(timeout=0.2)
-                except queue.Empty:
-                    continue
-                block = to_16k(block, self.in_sr)
-                if not len(block):
-                    continue
-                wav.writeframes((np.clip(block, -1, 1) * 32767).astype("<i2").tobytes())
-                rms = float(np.sqrt(np.mean(block ** 2)))
-                floor = rms if floor is None else min(floor * 1.0005, max(rms, 1e-5))
-                thr = max(floor * 2.5, 0.004)
-                buf.append(block)
-                buf_len += len(block)
-                buf_peak = max(buf_peak, rms)
-                silent_run = silent_run + len(block) / SR if rms < thr else 0.0
-                dur = buf_len / SR
-                if buf_peak < thr and dur >= 2.0:
-                    emit()  # provável silêncio: has_speech() decide
-                elif (dur >= 3.0 and silent_run >= self.silence_s) or dur >= self.max_s:
-                    emit()
-            if buf:
+        while not (self.stop_ev.is_set() and self.q.empty()):
+            try:
+                block = self.q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            block = to_16k(block, self.in_sr)
+            if not len(block):
+                continue
+            wav.writeframes((np.clip(block, -1, 1) * 32767).astype("<i2").tobytes())
+            rms = float(np.sqrt(np.mean(block ** 2)))
+            floor = rms if floor is None else min(floor * 1.0005, max(rms, 1e-5))
+            thr = max(floor * 2.5, 0.004)
+            buf.append(block)
+            buf_len += len(block)
+            buf_peak = max(buf_peak, rms)
+            silent_run = silent_run + len(block) / SR if rms < thr else 0.0
+            dur = buf_len / SR
+            if buf_peak < thr and dur >= 2.0:
+                emit()  # provável silêncio: has_speech() decide
+            elif (dur >= 3.0 and silent_run >= self.silence_s) or dur >= self.max_s:
                 emit()
-        except Exception:
-            log.error("Erro na captura: %s", traceback.format_exc())
-        finally:
-            wav.close()
-            self.on_chunk(None)
+        if buf:
+            emit()
 
 
 def has_speech(audio):
@@ -422,15 +431,30 @@ def has_speech(audio):
         return True
 
 
+def input_sample_rate(sd, device):
+    try:
+        sd.check_input_settings(device=device, channels=1, dtype="float32", samplerate=SR)
+        return SR
+    except sd.PortAudioError:
+        native = int(sd.query_devices(device, "input")["default_samplerate"])
+        sd.check_input_settings(device=device, channels=1, dtype="float32", samplerate=native)
+        return native
+
+
 def list_input_devices():
     """Dispositivos de entrada do host API padrão (evita duplicatas MME/WASAPI/DS)."""
     import sounddevice as sd
 
     default_in = sd.default.device[0]
     devices = sd.query_devices()
-    hostapi = devices[default_in]["hostapi"] if default_in is not None and default_in >= 0 else 0
-    out = [(i, d["name"]) for i, d in enumerate(devices)
-           if d["max_input_channels"] > 0 and d["hostapi"] == hostapi]
+    inputs = {i: device for i, device in enumerate(devices) if device["max_input_channels"] > 0}
+    if not inputs:
+        return [], None
+    if default_in not in inputs:
+        host_defaults = [api["default_input_device"] for api in sd.query_hostapis()]
+        default_in = next((index for index in host_defaults if index in inputs), next(iter(inputs)))
+    hostapi = inputs[default_in]["hostapi"]
+    out = [(i, d["name"]) for i, d in inputs.items() if d["hostapi"] == hostapi]
     return out, default_in
 
 
@@ -474,10 +498,23 @@ def local_minutes_check():
 
 def render_md(ata, lang, meta):
     L = LABELS.get(lang, LABELS["português"])
-    esc = lambda s: (s or "").replace("|", "\\|").replace("\n", " ")
+    def esc(value):
+        return (value or "").replace("|", "\\|").replace("\n", " ")
+
     md = [f"# {ata['titulo'] or 'Ata de reunião'}", ""]
     md.append(f"*{L['data']}: {meta['data']} · {L['fonte']}: {meta['fonte']} · {L['dur']}: {meta['duracao']}*")
+    extra = {
+        "English": ("Partial generation", "Facts", "Risks", "Evidence", "Draft for review"),
+        "中文": ("部分生成", "事实", "风险", "证据", "待审核草稿"),
+    }.get(lang, ("Geração parcial", "Fatos", "Riscos", "Evidências", "Minuta para revisão"))
+    if ata.get("semantic_review_status") == "unreviewed":
+        md += ["", f"**{extra[4]}**"]
+    if ata.get("generation_status") == "partial":
+        md += ["", f"**{extra[0]}**"]
     md += ["", f"## {L['resumo']}", ata["resumo"] or "—", ""]
+    for key, label in zip(("fatos", "riscos"), extra[1:3]):
+        if ata.get(key):
+            md += [f"## {label}", *[f"- {entry}" for entry in ata[key]], ""]
     md.append(f"## {L['topicos']}")
     for t in ata["topicos"] or []:
         md += [f"### {t['titulo']}", t["resumo"], ""]
@@ -500,6 +537,14 @@ def render_md(ata, lang, meta):
         md += [f"- {proposal}" for proposal in ata["propostas"]]
     md += ["", f"## {L['pend']}"]
     md += [f"- {p}" for p in ata["pendencias"]] or ["—"]
+    if ata.get("evidence_timestamps"):
+        md += ["", f"## {extra[3]}"]
+        for item in ata.get("structured_items", []):
+            for cite in item["evidence"]:
+                identifier = cite["segment_id"]
+                bounds = ata["evidence_timestamps"].get(identifier)
+                stamp = f" [{bounds[0]:.2f}–{bounds[1]:.2f} s]" if bounds and None not in bounds else ""
+                md.append(f"- {identifier}{stamp} — {cite['quote']}")
     return "\n".join(md) + "\n"
 
 

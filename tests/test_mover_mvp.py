@@ -219,7 +219,9 @@ class IntegrationTests(unittest.TestCase):
 
         from fastapi.testclient import TestClient
 
-        import web
+        from stage11_test_support import isolated_web
+
+        web = isolated_web(self)
 
         with tempfile.TemporaryDirectory() as output:
             synthetic = legacy_minutes(
@@ -234,7 +236,11 @@ class IntegrationTests(unittest.TestCase):
             ):
                 response = client.post(
                     "/api/jobs/txt",
-                    params={"name": "legacy.txt", "lang": "English"},
+                    params={
+                        "name": "legacy.txt",
+                        "lang": "English",
+                        "representation": "legacy",
+                    },
                     content="[00:00:05] [en] Synthetic transcript".encode(),
                     headers={"x-ma": "1"},
                 )

@@ -175,6 +175,7 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
 @keyframes flash{from{background:var(--accent-soft);border-left-color:var(--accent)}to{background:transparent}}
 .ln .ts{font:12px var(--mono);color:var(--faint)}
 .lang{font-size:10px;font-weight:800;text-transform:uppercase;padding:1px 0;border-radius:5px;text-align:center;letter-spacing:.03em;background:var(--panel-2);color:var(--muted)}
+.ln.uncertain-speaker .tx{border-inline-start:2px dashed currentColor;padding-inline-start:6px}
 .lang.pt{background:var(--pt-bg);color:var(--pt)}
 .lang.en{background:var(--en-bg);color:var(--en)}
 .lang.zh{background:var(--zh-bg);color:var(--zh)}
@@ -233,6 +234,18 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
   .rec-card{grid-row:auto}
 }
 @media (max-width:760px){.app{grid-template-columns:1fr}.side{display:none}}
+/* Delivery layout */
+body{font-family:Segoe UI,Arial,sans-serif}
+.top{flex-wrap:wrap;gap:12px}
+.top-actions{flex-wrap:wrap;gap:10px}
+#reviewPanel{border:1px solid #d2dce5;background:#f6f8fa;border-radius:8px;margin:8px 12px}
+#reviewPanel h3{font-size:13px;margin:12px 0 6px}
+#speakerInputs{display:flex;flex-wrap:wrap;gap:10px}
+#actionInputs fieldset{border:1px solid #cdd8e0;border-radius:6px;padding:8px;margin:6px 0;display:flex;flex-wrap:wrap;gap:8px}
+#actionInputs label{display:flex;align-items:center;gap:5px}
+.evidence-link{border:0;background:#e5eef7;color:#164a73;border-radius:4px;padding:3px 5px;cursor:pointer}
+:focus-visible{outline:2px solid #2478bd;outline-offset:2px}
+@media(max-width:900px){.top-actions{width:100%}.actions{font-size:12px}#reviewPanel{max-height:40vh!important}}
 </style>
 </head>
 <body>
@@ -275,8 +288,21 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
       <div class="top-title"><h1 id="title">Nova reunião</h1><div class="muted" id="subtitle">Grave, envie um áudio ou uma transcrição</div></div>
       <div class="top-actions">
         <div class="seg-wrap">Ata em <div class="seg" id="langSeg"></div></div>
+        <label class="seg-wrap" for="contentKind">Conteúdo
+          <select id="contentKind">
+            <option value="auto">Automático</option>
+            <option value="narrative">História ou entrevista</option>
+          </select>
+        </label>
+        <label class="seg-wrap">Idioma da transcrição
+          <select id="meetingLang" title="Automático: W04. Idioma explícito: indicado para áudio monolíngue; pode degradar fala mista.">
+            <option value="auto">Detecção automática</option><option value="pt">Português</option>
+            <option value="en">English</option><option value="zh">简体中文</option>
+          </select>
+        </label>
         <div id="ataActions" class="hidden" style="display:flex;gap:8px">
           <button class="btn sm" id="regenBtn" title="Gera a ata de novo no idioma selecionado"><svg class="i"><use href="#i-redo"/></svg><span id="regenTxt">Regerar ata</span></button>
+          <button class="btn sm hidden" id="finalizeBtn">Publicar como final</button>
           <button class="btn sm" id="copyBtn"><svg class="i"><use href="#i-copy"/></svg>Copiar</button>
           <div class="menu"><button class="btn sm" id="dlBtn"><svg class="i"><use href="#i-down"/></svg>Baixar</button><div class="menu-pop hidden" id="dlPop"></div></div>
         </div>
@@ -287,12 +313,14 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
     <section class="start" id="startView">
       <div class="start-inner">
         <div class="busy-note hidden" id="busyNote"><svg class="i"><use href="#i-wave"/></svg><span>Há um processamento em andamento. Aguarde terminar para começar outro.</span><span class="spacer"></span><button class="btn sm" id="goLive">Acompanhar</button></div>
+        <p id="storageWarning" role="status" class="hidden"></p><p>Reuniões antigas exigem importação local. Consulte o procedimento do Stage 11.</p><p id="historyDamage" role="status" class="hidden"></p>
+        <details id="recoveryPanel" class="hidden"><summary>Áudios recuperáveis</summary><ul id="recoveryList"></ul></details>
         <div class="hero"><h2>Como vai ser a reunião?</h2><p>Transcrição e ata são geradas aqui no computador. Nada sai da máquina.</p></div>
         <div class="cards">
           <div class="card rec-card">
             <div class="card-ic red"><svg class="i"><use href="#i-mic"/></svg></div>
             <h3>Gravar ao vivo</h3>
-            <p>Transcreve enquanto a reunião acontece, em português, inglês e chinês. Ao parar, a transcrição provisória é substituída pela versão final com falantes anônimos.</p>
+            <p>Grava o áudio imediatamente. Ao parar, salva o WAV e inicia a transcrição multilíngue.</p>
             <div class="field">
               <label for="micSel">Microfone</label>
               <select id="micSel"></select>
@@ -339,7 +367,15 @@ select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radiu
           <li data-s="done"><span class="n">3</span>Pronto</li>
         </ol>
       </div>
-      <div class="panes">
+      <details open id="reviewPanel" class="hidden" style="padding:8px 16px;max-height:30vh;overflow:auto">
+        <summary>Identificar falantes e editar ações</summary>
+        <label>Versão da ata <select id="revisionSel"></select></label> <button class="btn sm hidden" id="restoreRevision">Restaurar como atual</button>
+        <form id="reviewForm">
+          <h3>Identificação dos participantes</h3><div id="speakerInputs"></div><h3>Revisão do plano de ação</h3><div id="actionInputs"></div><button type="button" class="btn sm" id="addAction">Adicionar ação</button><p id="editStatus" role="status"></p>
+          <button class="btn sm" type="submit">Salvar correções</button>
+        </form>
+      </details>
+      <div id="micMeter" class="hidden"><label>Nível do microfone <meter id="micLevel" min="0" max="1" value="0"></meter></label> <span id="micSilence" role="status"></span></div><div class="panes">
         <div class="pane">
           <div class="pane-h">
             <h3>Transcrição</h3><span class="count" id="lineCount"></span>
@@ -376,7 +412,7 @@ const L = {
 const PHASES = {
   starting:["Iniciando",""], decoding:["Lendo áudio",""], loading:["Carregando modelo",""],
   diarizing:["Identificando falantes",""], transcribing:["Transcrevendo",""], recording:["Gravando","rec"], stopping:["Finalizando","rec"],
-  loaded:["Transcrição carregada",""], ata:["Gerando ata",""], done:["Concluído","ok"],
+  loaded:["Transcrição carregada",""], ata:["Gerando ata",""], done:["Concluído","ok"], partial:["Parcial","err"],
   error:["Erro","err"], cancelled:["Cancelado","idle"], empty:["Sem fala","idle"], idle:["Parado","idle"],
   uploading:["Enviando arquivo",""], hist:["Salva","ok"], "hist-noata":["Sem ata","idle"],
 };
@@ -385,6 +421,7 @@ const TR_PHASES = new Set(["starting","decoding","loading","transcribing","diari
 
 let info = null, live = null, hist = [], view = {mode:"start"}, timerId = null;
 let lang = store.get("ma.lang", null);
+let reviewDirty = false, translationView = null;
 const langOn = new Set(["pt","en","zh","other"]);
 
 /* ------------------------------------------------------------------ API */
@@ -395,9 +432,11 @@ async function req(path, opts = {}) {
 }
 const post = (path, body) => req(path, {method:"POST", headers:{"X-MA":"1","Content-Type":"application/json"}, body: JSON.stringify(body ?? {})});
 
+let activeUpload = null;
 function upload(path, file, onProgress) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
+    activeUpload = x;
     x.open("POST", path);
     x.setRequestHeader("X-MA", "1");
     x.setRequestHeader("Content-Type", "application/octet-stream");
@@ -408,6 +447,8 @@ function upload(path, file, onProgress) {
       reject(new Error(d || `${x.status}`));
     };
     x.onerror = () => reject(new Error("Falha de conexão com o servidor."));
+    x.onabort = () => reject(new DOMException("Upload cancelado.", "AbortError"));
+    x.onloadend = () => { if (activeUpload === x) activeUpload = null; };
     x.send(file);
   });
 }
@@ -432,6 +473,13 @@ async function loadInfo() {
   $("#pillLlm").textContent = info.llm_model.split("/").pop().replace(/-GGUF/i, "");
   if (!lang || !info.languages.includes(lang)) lang = info.ata_language;
   renderLangSeg();
+  if (!$("#meetingLang").dataset.initialized) {
+    $("#meetingLang").value = store.get("ma.meetingLanguage", info.meeting_language || "auto");
+    $("#meetingLang").dataset.initialized = "1";
+  }
+  $("#storageWarning").textContent = info.storage_warning || "";
+  $("#storageWarning").classList.toggle("hidden", !info.storage_warning);
+  loadRecovery();
   const sel = $("#micSel"), keep = store.get("ma.mic", null);
   sel.innerHTML = info.mics.length ? info.mics.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join("")
                                    : `<option value="">Nenhum microfone encontrado</option>`;
@@ -447,10 +495,17 @@ function renderLangSeg() {
 $("#langSeg").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   lang = b.dataset.l; store.set("ma.lang", lang); renderLangSeg(); updateRegenLabel();
+  if (view.mode === "hist" && view.data?.ata) showTranslation(view.data, lang);
 });
 
+$("#meetingLang").addEventListener("change", () => store.set("ma.meetingLanguage", $("#meetingLang").value));
 async function loadHistory() {
-  try { hist = await req("/api/history") } catch { return }
+  try {
+    hist = await req("/api/history");
+    const status = await req("/api/history/status");
+    $("#historyDamage").textContent = status.damaged ? status.damaged + " reunião(ões) com arquivos danificados ou incompatíveis." : "";
+    $("#historyDamage").classList.toggle("hidden", !status.damaged);
+  } catch { return }
   renderHistory();
 }
 function renderHistory() {
@@ -471,7 +526,11 @@ $("#hist").addEventListener("click", e => { const li = e.target.closest("li[data
 
 /* ------------------------------------------------------------------ views */
 function showStart() {
+  if (typeof reviewDirty !== "undefined" && reviewDirty && !confirm("Descartar correções não salvas?")) return;
+  if (typeof reviewDirty !== "undefined") { reviewDirty=false; translationView=null; }
   view = {mode:"start"};
+  $("#contentKind").value = "auto";
+  $("#meetingLang").value = store.get("ma.meetingLanguage", info?.meeting_language || "auto");
   $("#startView").classList.remove("hidden"); $("#workView").classList.add("hidden");
   $("#title").textContent = "Nova reunião";
   $("#subtitle").textContent = "Grave, envie um áudio ou uma transcrição";
@@ -483,21 +542,28 @@ function showWork() { $("#startView").classList.add("hidden"); $("#workView").cl
 
 function showLive() {
   view = {mode:"live"};
+  $("#reviewPanel").classList.add("hidden");
   showWork(); renderLive(); renderHistory();
 }
 
-async function openHist(id) {
+async function openHist(id, revision = null) {
+  if (reviewDirty && !confirm("Descartar as correções não salvas?")) return;
+  reviewDirty = false; translationView = null;
   let m;
-  try { m = await req("/api/meetings/" + encodeURIComponent(id)) } catch (e) { return toast(e.message, true) }
+  try { m = await req("/api/meetings/" + encodeURIComponent(id) + (revision ? "?revision=" + encodeURIComponent(revision) : "")) } catch (e) { return toast(e.message, true) }
   view = {mode:"hist", id, data:m};
   showWork();
   const a = m.ata;
   $("#title").textContent = a?.titulo || id;
   $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).join(" · ") : id;
-  setProgress(a ? "hist" : "hist-noata", a ? "Reunião salva" : "A transcrição está salva, mas ainda não tem ata.", null);
+  setProgress(a ? (m.transcript_partial || a.generation_status === "partial" ? "partial" : "hist") : "hist-noata", a ? "Reunião salva" : "A transcrição está salva, mas ainda não tem ata.", null);
   renderTranscript(m.lines, false, m.transcript_partial);
   renderAta(a, a ? null : "noata");
-  setActions(id, m.files, !!a);
+  $("#micMeter").classList.add("hidden");
+  $("#contentKind").value = m.content_kind;
+  $("#meetingLang").value = m.meeting_language;
+  setActions(id, m.files, !!a, m.revision);
+  renderReview(m);
   renderHistory();
 }
 
@@ -523,7 +589,11 @@ function onEvent(ev) {
       if (!live) return; live.phase = ev.phase; Object.assign(live, ev.extra || {});
       if (view.mode === "live") { renderProgressLive(); renderHeaderLive(); if (!live.ata) renderAta(null, ataPlaceholder()) }
       if (ev.phase === "error") toast(ev.extra?.error || "Erro no processamento.", true);
-      if (["done","error","cancelled","empty"].includes(ev.phase)) { loadHistory(); if (ev.phase === "done") toast("Ata pronta.") }
+      if (["done","partial","error","cancelled","empty"].includes(ev.phase)) {
+        loadHistory(); loadRecovery();
+        if (ev.extra?.files) { live.files = ev.extra.files; if (view.mode === "live") renderHeaderLive(); }
+        if (["done","partial"].includes(ev.phase) && view.mode === "live" && live.id) openHist(live.id);
+      }
       if (ev.phase === "recording" || ev.phase === "transcribing") loadHistory();
       break;
     case "line":
@@ -534,8 +604,15 @@ function onEvent(ev) {
       if (!live) return; live.lines = ev.lines; live.transcript_partial = ev.partial;
       if (view.mode === "live") renderTranscript(live.lines, true, ev.partial);
       break;
+    case "meter":
+      if (live) live.meter = ev;
+      if (view.mode === "live") renderMeter();
+      break;
+    case "upload_recovery":
+      loadRecovery();
+      break;
     case "ata":
-      if (!live) return; live.ata = ev.ata; live.md = ev.md; live.id = ev.id;
+      if (!live) return; live.ata = ev.ata; live.md = ev.md; live.id = ev.id; live.files = ev.files || [];
       if (view.mode === "live") { renderAta(ev.ata); renderHeaderLive(); }
       break;
   }
@@ -556,10 +633,18 @@ function renderHeaderLive() {
   $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).join(" · ")
     : (live.started_at ? "Iniciado às " + new Date(live.started_at).toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"}) : "");
   if (live.id && (live.ata || ["error","cancelled"].includes(live.phase)))
-    setActions(live.id, ["transcricao.txt", ...(live.ata ? ["ata.md","ata.json"] : []), ...(live.kind === "mic" ? ["gravacao.wav"] : [])], !!live.ata);
+    setActions(live.id, live.files || [], !!live.ata, live.ata?.revision);
   else $("#ataActions").classList.add("hidden");
 }
-function renderProgressLive() { setProgress(live.phase, live.status, live.progress) }
+function renderMeter() {
+  $("#micMeter").classList.toggle("hidden", live?.phase !== "recording");
+  $("#micLevel").value = live?.meter?.level || 0;
+  $("#micSilence").textContent = live?.meter?.silent ? "Sem sinal de áudio por pelo menos cinco segundos." : "";
+}
+function renderProgressLive() {
+  setProgress(live.phase, live.status, live.progress);
+  renderMeter();
+}
 
 function ataPlaceholder() {
   if (!live) return null;
@@ -598,7 +683,7 @@ function setProgress(phase, status, progress) {
 
   const isLive = view.mode === "live";
   $("#stopBtn").classList.toggle("hidden", !(isLive && phase === "recording"));
-  $("#cancelBtn").classList.toggle("hidden", !(isLive && live?.kind === "file" && ["decoding","transcribing","diarizing","ata"].includes(phase)));
+  $("#cancelBtn").classList.toggle("hidden", !(isLive && ["uploading","starting","decoding","loading","recording","stopping","transcribing","diarizing","loaded","ata"].includes(phase)));
   const timing = isLive && (phase === "recording" || phase === "stopping") && live?.rec_started;
   $("#recTimer").classList.toggle("hidden", !timing);
   clearInterval(timerId);
@@ -623,13 +708,18 @@ function renderLiveItem() {
 $("#liveItem").addEventListener("click", showLive);
 
 /* ------------------------------------------------------------------ transcrição */
-const LINE_RE = /^\[(\d+:\d+:\d+|--:--:--)\]\s*\[([\w?-]+)\]\s*(?:\[([\w?-]+)\]\s*)?(.*)$/;
+const LINE_RE = /^\[(\d+:\d+:\d+|--:--:--)\]\s*\[([\w?-]+)\]\s*(?:\[([^\]]+)\]\s*)?(.*)$/;
 function lineEl(raw, fresh) {
   const m = raw.match(LINE_RE);
   const div = document.createElement("div");
   div.className = "ln" + (fresh ? " new" : "");
   const [ts, lg, tx] = m ? [m[1].replace(/^00:/, ""), m[2], (m[3] ? m[3] + " · " : "") + m[4]] : ["", "", raw];
   const key = ["pt","en","zh"].includes(lg) ? lg : "other";
+  const uncertain = m?.[3]?.startsWith("?");
+  if (uncertain) {
+    div.classList.add("uncertain-speaker");
+    div.title = "Atribuição de falante incerta";
+  }
   div.dataset.lang = key; div.dataset.text = tx.toLowerCase();
   div.innerHTML = `<span class="ts">${esc(ts)}</span><span class="lang ${key}">${esc(lg || "—")}</span><span class="tx">${esc(tx)}</span>`;
   applyFilter(div);
@@ -640,7 +730,7 @@ function renderTranscript(lines, isLive, partial = false) {
   tr.innerHTML = "";
   if (!lines.length) {
     const msg = isLive && live && BUSY.has(live.phase)
-      ? (live.phase === "recording" ? ["Ouvindo…", "As falas aparecem aqui conforme são transcritas."] : ["Preparando…", live.status || ""])
+      ? (live.phase === "recording" ? ["Ouvindo…", "As falas aparecem depois que a gravação terminar."] : ["Preparando…", live.status || ""])
       : ["Sem transcrição", "Nenhuma fala reconhecida."];
     tr.innerHTML = `<div class="empty-state"><div><div class="ic">${icon("i-wave")}</div><b>${esc(msg[0])}</b>${esc(msg[1])}</div></div>`;
   } else {
@@ -717,7 +807,7 @@ function renderAta(a, placeholder) {
       gen: ["Gerando a ata…", "O modelo local está lendo a transcrição. Em reuniões longas isso leva alguns minutos."],
       err: ["Ata não gerada", (live?.error || "Veja o erro acima.") + " A transcrição ficou salva no histórico."],
       empty: ["Nada para resumir", "Nenhuma fala foi reconhecida no áudio."],
-      cancel: ["Cancelado", "A transcrição parcial ficou salva no histórico."],
+      cancel: ["Cancelado", "Consulte o histórico e os áudios recuperáveis."],
       noata: ["Ainda sem ata", "Escolha o idioma acima e gere a ata desta transcrição."],
     }[placeholder] || ["Ata", ""];
     const skel = placeholder === "gen" ? `<div class="skel" style="width:100%;max-width:520px;margin:18px auto 0"><i style="width:60%"></i><i></i><i style="width:85%"></i><i style="width:70%"></i></div>` : "";
@@ -733,10 +823,25 @@ function renderAta(a, placeholder) {
   const dash = '<span class="dash">—</span>';
   const meta = a.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).map(m => `<span>${esc(m)}</span>`).join("") : "";
   let h = `<h2>${esc(a.titulo || "Ata de reunião")}</h2><div class="meta">${meta}</div>`;
+  const extra = {
+    "português": ["Geração parcial", "Fatos", "Riscos", "Minuta para revisão"],
+    "English": ["Partial generation", "Facts", "Risks", "Draft for review"],
+    "中文": ["部分生成", "事实", "风险", "待审核草稿"]
+  };
+  const [partial, facts, risks, draft] = extra[a.meta?.idioma] || extra["português"];
+  if (a.publication_status === "final") h += '<p role="status">Final · revisada</p>';
+  if (a.semantic_review_status === "unreviewed") h += `<p role="status">${esc(draft)}</p>`;
+  if (a.minutes_architecture === "mover-e11-d-sequential-unvalidated-v1")
+    h += '<p role="status">Reunião longa · extração sequencial ainda não validada.</p>';
+  if (a.generation_status === "partial" || a.transcript_partial) h += `<p role="status">${esc(partial)}</p>`;
+  for (const [label, entries] of [[facts, a.fatos], [risks, a.riscos]]) {
+    if (entries?.length) h += sec(label, entries.length,
+      '<ul>' + entries.map(entry => '<li>' + esc(entry) + '</li>').join('') + '</ul>');
+  }
   h += sec(T.resumo, 0, a.resumo ? `<p class="summary">${esc(a.resumo)}</p>` : dash);
-  h += sec(T.acoes, a.acoes?.length, a.acoes?.length ? `<table class="actions"><thead><tr><th>${esc(T.resp)}</th><th>${esc(T.tarefa)}</th><th>${esc(T.prazo)}</th></tr></thead><tbody>${
+  h += sec(T.acoes, a.acoes?.length, a.acoes?.length ? `<table class="actions"><thead><tr><th>${esc(T.resp)}</th><th>${esc(T.tarefa)}</th><th>${esc(T.prazo)}</th><th>Evidência</th></tr></thead><tbody>${
     a.acoes.map(x => { const nr = isNone(x.responsavel), np = isNone(x.prazo);
-      return `<tr><td><span class="who ${nr ? "none" : ""}">${avatar(x.responsavel || "", nr)}${esc(x.responsavel || T.nd)}</span></td><td>${esc(x.tarefa)}</td><td><span class="due ${np ? "none" : ""}">${esc(x.prazo || T.nd)}</span></td></tr>` }).join("")
+      return `<tr><td><span class="who ${nr ? "none" : ""}">${avatar(x.responsavel || "", nr)}${esc(x.responsavel || T.nd)}</span></td><td>${esc(x.tarefa)}</td><td><span class="due ${np ? "none" : ""}">${esc(x.prazo || T.nd)}</span></td><td>${(x.evidence || []).map(evidenceLink).join(" ")}</td></tr>` }).join("")
     }</tbody></table>` : dash);
   h += sec(T.decisoes, a.decisoes?.length, a.decisoes?.length ? `<ul class="list dec">${a.decisoes.map(d => `<li><span class="ic">${icon("i-check")}</span><span>${esc(d)}</span></li>`).join("")}</ul>` : dash);
   h += sec(T.topicos, a.topicos?.length, a.topicos?.length ? `<div class="topics">${a.topicos.map(t => `<div class="topic"><b>${esc(t.titulo)}</b><p>${esc(t.resumo)}</p></div>`).join("")}</div>` : dash);
@@ -751,41 +856,214 @@ function renderAta(a, placeholder) {
   if (references.length) {
     h += '<details class="sec"><summary>Evidências da ata</summary>' + references.map(item =>
       '<p><strong>' + esc(item.text) + '</strong> · ' +
-      item.evidence.map(ref => esc(ref.segment_id) + ' (' +
+      item.evidence.map(ref => evidenceLink(ref) + ' (' +
         esc((a.evidence_source_segments?.[ref.segment_id] || [ref.segment_id]).join(', ')) +
-        ')').join(' · ') + '</p>').join('') + '</details>';
+        ')' + (a.evidence_participants?.[ref.segment_id] ? ' · ' + esc(a.evidence_participants[ref.segment_id]) : a.uncertain_evidence?.includes(ref.segment_id) ? ' · atribuição incerta' : '') + (a.evidence_timestamps?.[ref.segment_id]?.every(Number.isFinite)
+          ? ' [' + esc(a.evidence_timestamps[ref.segment_id].join('–')) + ' s]' : '') +
+        ' “' + esc(ref.quote) + '”').join(' · ') + '</p>').join('') + '</details>';
   }
   el.innerHTML = h;
   el.scrollTop = 0;
 }
 
 /* ------------------------------------------------------------------ ações da ata */
-const FILE_LABEL = {"transcript.json":"Transcrição estruturada (JSON)","ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
+const FILE_LABEL = {"transcript.json":"Transcrição estruturada (JSON)","ata.pdf":"Ata (PDF)","ata.docx":"Ata (Word)","ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
 let current = {id:null, hasAta:false};
-function setActions(id, files, hasAta) {
+function dirtyReview() { reviewDirty = true; $("#editStatus").textContent = "Correções não salvas"; $("#finalizeBtn").disabled = true; }
+function setActions(id, files, hasAta, revision = null) {
   current = {id, hasAta};
-  $("#ataActions").classList.remove("hidden");
+  $("#ataActions").classList.toggle("hidden", !files.length);
   $("#copyBtn").classList.toggle("hidden", !hasAta);
-  $("#regenBtn").classList.toggle("hidden", !hasAta);
-  $("#dlPop").innerHTML = ["ata.md","ata.json","transcricao.txt","gravacao.wav"].filter(f => files.includes(f)).map(f =>
-    `<a href="/api/files/${encodeURIComponent(id)}/${f}" download>${icon("i-down")}${FILE_LABEL[f]}<small>.${f.split(".").pop()}</small></a>`).join("");
+  const m = view.mode === "hist" ? view.data : null;
+  $("#finalizeBtn").classList.toggle("hidden", !m?.ata || m.revision !== m.revisions?.[0]
+    || m.ata.generation_status !== "complete" || m.transcript_partial || translationView || m.ata.publication_status === "final");
+  $("#regenBtn").classList.toggle("hidden", !hasAta || (view.data?.revisions?.[0] && revision !== view.data.revisions[0]));
+  $("#dlPop").innerHTML = ["ata.pdf","ata.docx","ata.md","ata.json","transcript.json","transcricao.txt","gravacao.wav"].filter(f => files.includes(f)).map(f =>
+    `<a href="/api/files/${encodeURIComponent(id)}/${f}${revision ? "?revision=" + encodeURIComponent(revision) + (translationView && f.startsWith("ata.") ? "&translation=" + encodeURIComponent(translationView) : "") : ""}" download>${icon("i-down")}${FILE_LABEL[f]}<small>.${f.split(".").pop()}</small></a>`).join("");
   updateRegenLabel();
 }
+
+async function showTranslation(m, target) {
+  if (reviewDirty) return toast("Salve as correções antes de traduzir.", true);
+  if (target === m.ata.meta?.idioma) {
+    translationView = null; renderAta(m.ata); setActions(m.id,m.files,true,m.revision); return;
+  }
+  if (!confirm("Traduzir esta versão salva? A tradução será uma minuta separada.")) return;
+  try {
+    const r = await post("/api/meetings/" + encodeURIComponent(m.id) + "/translate",
+      {revision:m.revision,edit_token:m.edit_token,language:target});
+    if (view.data !== m) return;
+    translationView = target; renderAta(r.ata); setActions(m.id,m.files,true,m.revision);
+  } catch (e) { toast(e.message,true); }
+}
+function evidenceLink(ref) {
+  return '<button type="button" class="evidence-link" data-evidence="' + esc(ref.segment_id) + '">' + esc(ref.segment_id) + '</button>';
+}
+$("#ata").addEventListener("click", e => {
+  const b=e.target.closest("[data-evidence]"); if(!b) return;
+  const m=view.data; if(!m) return;
+  const ids=m.ata?.evidence_source_segments?.[b.dataset.evidence] || [b.dataset.evidence];
+  const turns=m.source_turns || [];
+  const index=turns.findIndex(t => ids.includes(t.segment_id) || (t.source_segment_ids || []).some(id => ids.includes(id)));
+  const lines=[...$("#tr").querySelectorAll(".ln")];
+  if(index < 0 || turns.length !== lines.length) return toast("Consulte o ID na transcrição estruturada.",true);
+  const row=lines[index]; row.hidden=false; row.tabIndex=-1; row.focus(); row.scrollIntoView({block:"center"});
+});
+
 function updateRegenLabel() { $("#regenTxt").textContent = "Regerar em " + (LANG_SHORT[lang] || lang || "") }
 $("#dlBtn").addEventListener("click", e => { e.stopPropagation(); $("#dlPop").classList.toggle("hidden") });
 document.addEventListener("click", () => $("#dlPop").classList.add("hidden"));
 $("#copyBtn").addEventListener("click", async () => {
+  if (translationView) return toast("Use a exportação Markdown para a tradução.");
   const md = view.mode === "live" ? live?.md : view.data?.md;
   if (!md) return;
   try { await navigator.clipboard.writeText(md); toast("Ata copiada em Markdown.") }
   catch { toast("Não foi possível copiar.", true) }
 });
+$("#finalizeBtn").onclick = async () => {
+  const m = view.mode === "hist" ? view.data : null;
+  if (!m || reviewDirty || translationView || !confirm("Você revisou a ata, as ações e as evidências? Publicar esta versão como final?")) return;
+  try {
+    await post("/api/meetings/" + encodeURIComponent(m.id) + "/finalize",
+      {revision:m.revision, edit_token:m.edit_token, confirm_review:true, unsaved_changes:false});
+    await openHist(m.id);
+  } catch (e) { toast(e.message, true) }
+};
 async function regen() {
-  if (!current.id) return;
-  try { await post("/api/jobs/regen", {id: current.id, lang}); view = {mode:"live"} }
-  catch (e) { toast(e.message, true) }
+  const m = view.mode === "hist" ? view.data : null;
+  if (!m) return;
+  const edited = Object.keys(m.manual_actions || {}).length > 0;
+  if (!confirm(edited
+    ? "Gerar outra versão? As correções continuarão disponíveis na versão anterior."
+    : "Gerar outra versão desta ata? A versão anterior será preservada.")) return;
+  try {
+    await post("/api/jobs/regen", {id: m.id, lang, content_kind: $("#contentKind").value,
+      revision: m.revision, edit_token: m.edit_token, acknowledge_edits: edited});
+    showLive();
+  } catch (e) { toast(e.message, true) }
 }
 $("#regenBtn").addEventListener("click", regen);
+
+function renderReview(m) {
+  const editable = !m.revision || m.revisions[0] === m.revision;
+  reviewDirty = false; $("#editStatus").textContent = "Correções salvas"; $("#finalizeBtn").disabled = false;
+  $("#reviewPanel").classList.toggle("hidden", !m.speakers.length && !m.ata?.acoes?.length && !m.revisions.length);
+  $("#revisionSel").replaceChildren(...m.revisions.map((revision, idx) =>
+    new Option((idx === 0 ? "Atual" : "Anterior") + " · " + revision.slice(0, 8), revision, false, revision === m.revision)));
+  $("#revisionSel").disabled = m.revisions.length < 2;
+  function field(labelText, value, max, dataKey, dataValue) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    label.textContent = labelText + " ";
+    input.value = value || "";
+    input.maxLength = max;
+    input.dataset[dataKey] = dataValue;
+    label.append(input);
+    return label;
+  }
+  $("#speakerInputs").replaceChildren(...m.speakers.map(id =>
+    field(id, m.speaker_names[id], 100, "speaker", id)));
+  $("#actionInputs").replaceChildren(...(m.original_actions || []).map((original, idx) => {
+    const action = {...original,...(m.manual_actions?.[idx] || {})};
+    const group = document.createElement("fieldset");
+    group.dataset.action = idx;
+    const legend = document.createElement("legend");
+    legend.textContent = "Ação " + (idx + 1);
+    if (action.manual_fields?.length) legend.textContent += " · campos editados: " + action.manual_fields.join(", ");
+    group.append(legend, ...[
+      ["tarefa", "Descrição", 2000], ["responsavel", "Responsável", 200], ["prazo", "Prazo", 200]
+    ].map(([key, label, max]) => field(label, action[key], max, "field", key)));
+    for (const [key,label,checked] of [["remove","Remover",m.manual_removed?.includes(idx)],["confirm","Confirmar",m.manual_confirmed?.includes(idx)]]) {
+      const control=document.createElement("input"); control.type="checkbox"; control.dataset[key]="1"; control.checked=!!checked;
+      const wrapper=document.createElement("label"); wrapper.append(control,label); group.append(wrapper);
+    }
+    return group;
+  }));
+  for (const action of m.manual_added || []) addManualAction(action);
+  $("#addAction").disabled = !m.revision;
+
+  $("#reviewForm").classList.toggle("hidden", !editable);
+  $("#restoreRevision").classList.toggle("hidden", editable);
+}
+function addManualAction(action={}) {
+  const box=document.createElement("fieldset"); box.dataset.added="1";
+  for(const [key,label] of [["tarefa","Ação manual"],["responsavel","Responsável"],["prazo","Prazo"],["source_ids","IDs da transcrição (separados por vírgula)"]]) {
+    const field=document.createElement("label"), input=document.createElement("input"); field.textContent=label;
+    input.dataset.manualField=key; input.value=key==="source_ids" ? (action[key] || []).join(",") : action[key] || ""; field.append(input); box.append(field);
+  }
+  const remove=document.createElement("button"); remove.type="button"; remove.textContent="Remover"; remove.onclick=()=>{box.remove();dirtyReview()}; box.append(remove);
+  $("#actionInputs").append(box);
+}
+$("#addAction").onclick=()=>{addManualAction();dirtyReview()};
+$("#reviewForm").addEventListener("input",dirtyReview);
+$("#restoreRevision").onclick = async () => {
+  const m = view.data;
+  if (!confirm("Restaurar esta ata como atual? Todas as versões e correções serão mantidas.")) return;
+  try {
+    await post("/api/meetings/" + encodeURIComponent(m.id) + "/restore",
+      {revision:m.revision, current:m.revisions[0], edit_token:m.edit_token});
+    await openHist(m.id);
+  } catch (e) { toast(e.message, true) }
+};
+$("#revisionSel").addEventListener("change", () => openHist(view.id, $("#revisionSel").value));
+$("#reviewForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const m = view.data;
+  const names = Object.fromEntries([...document.querySelectorAll("[data-speaker]")]
+    .map(input => [input.dataset.speaker, input.value]));
+  if (Object.keys(m.speaker_names).some(id => !names[id]?.trim())
+      && !confirm("Remover os nomes apagados e restaurar os identificadores padrão?")) return;
+  const actions = {}, removed=[], confirmed=[];
+  for (const box of document.querySelectorAll("[data-action]")) {
+    const index = box.dataset.action;
+    if(box.querySelector("[data-remove]")?.checked) removed.push(Number(index));
+    if(box.querySelector("[data-confirm]")?.checked) confirmed.push(Number(index));
+    const fields = Object.fromEntries([...box.querySelectorAll("[data-field]")]
+      .map(input => [input.dataset.field, input.value]));
+    const changed = Object.fromEntries(Object.entries(fields)
+      .filter(([key, value]) => value !== ((m.original_actions[index] || {})[key] || "")));
+    if (Object.keys(changed).length) actions[index] = {...actions[index], ...changed};
+  }
+  const additions=[...document.querySelectorAll("[data-added]")].map(box=>Object.fromEntries([...box.querySelectorAll("[data-manual-field]")].map(input=>[input.dataset.manualField,input.dataset.manualField==="source_ids"?input.value.split(",").map(v=>v.trim()).filter(Boolean):input.value])));
+  try {
+    await post("/api/meetings/" + encodeURIComponent(m.id) + "/edits",
+      {revision:m.revision, edit_token:m.edit_token, names, actions, additions, removed, confirmed});
+    reviewDirty=false; await openHist(m.id);
+  } catch (e) { toast(e.message, true) }
+});
+
+async function loadRecovery() {
+  let items;
+  try { items = await req("/api/recovery") } catch { return }
+  $("#recoveryPanel").classList.toggle("hidden", !items.length);
+  $("#recoveryList").replaceChildren(...items.map(item => {
+    const li = document.createElement("li");
+    const download = document.createElement("a");
+    const retry = document.createElement("button");
+    const route = "/api/recovery/" + encodeURIComponent(item.id);
+    download.href = route; download.download = ""; download.textContent = "Baixar";
+    retry.className = "btn sm"; retry.textContent = "Processar";
+    retry.disabled = item.retryable === false;
+    retry.onclick = async () => {
+      if (!confirm("Processar o áudio salvo? O original será preservado.")) return;
+      try {
+        await post(route, {lang, content_kind: $("#contentKind").value, declared: $("#meetingLang").value});
+        showLive();
+      } catch (e) { toast(e.message, true) }
+    };
+    const dismiss = document.createElement("button");
+    dismiss.className = "btn sm";
+    dismiss.textContent = "Ocultar";
+    dismiss.onclick = async () => {
+      if (!confirm("Ocultar este item da recuperação? O áudio ficará salvo.")) return;
+      try { await post(route + "/dismiss", {}); await loadRecovery(); }
+      catch (e) { toast(e.message, true) }
+    };
+    const state = item.retryable === false ? " · upload incompleto " : item.reprocessed ? " · já processado " : " ";
+    li.append(item.label + state, download, " ", retry, " ", dismiss);
+    return li;
+  }));
+}
 
 /* ------------------------------------------------------------------ iniciar jobs */
 $("#newBtn").addEventListener("click", () => { $("#startView").dataset.touched = "1"; showStart() });
@@ -797,7 +1075,7 @@ $("#recBtn").addEventListener("click", async () => {
   const device = parseInt($("#micSel").value, 10);
   if (Number.isNaN(device)) return toast("Selecione um microfone.", true);
   $("#recBtn").disabled = true;
-  try { await post("/api/jobs/mic", {device, lang}) } catch (e) { toast(e.message, true) }
+  try { await post("/api/jobs/mic", {device, lang, content_kind:$("#contentKind").value, declared:$("#meetingLang").value}) } catch (e) { toast(e.message, true) }
   finally { $("#recBtn").disabled = false }
 });
 $("#stopBtn").addEventListener("click", async () => {
@@ -805,7 +1083,14 @@ $("#stopBtn").addEventListener("click", async () => {
   try { await post("/api/jobs/stop") } catch (e) { toast(e.message, true) }
   finally { $("#stopBtn").disabled = false }
 });
-$("#cancelBtn").addEventListener("click", () => post("/api/jobs/cancel").catch(e => toast(e.message, true)));
+$("#cancelBtn").addEventListener("click", () => {
+  if (!confirm("Cancelar o trabalho atual? O áudio já salvo será preservado.")) return;
+  if (live?.phase === "uploading" && activeUpload) {
+    activeUpload.abort();
+    return;
+  }
+  post("/api/jobs/cancel").catch(e => toast(e.message, true));
+});
 
 async function sendFile(file, kind) {
   if (!file) return;
@@ -813,13 +1098,16 @@ async function sendFile(file, kind) {
   view = {mode:"live"};
   live = {phase:"uploading", status:`Enviando ${file.name}…`, progress:0, lines:[], kind: kind === "txt" ? "txt" : "file", fonte:file.name};
   showLive();
-  const path = `/api/jobs/${kind}?name=${encodeURIComponent(file.name)}&lang=${encodeURIComponent(lang)}`;
+  const params = new URLSearchParams({name:file.name, lang, content_kind:$("#contentKind").value, declared:$("#meetingLang").value});
+  const path = `/api/jobs/${kind}?${params}`;
   try {
     await upload(path, file, p => { if (live.phase === "uploading") { live.progress = p; live.status = `Enviando ${file.name}… ${Math.round(p * 100)}%`; renderProgressLive() } });
   } catch (e) {
-    toast(e.message, true);
-    live = {phase:"idle", status:"", lines:[]};
-    showStart();
+    toast(e.message, e.name !== "AbortError");
+    if (live.phase === "uploading") {
+      live = {phase:"idle", status:"", lines:[]};
+      showStart();
+    }
   }
 }
 $("#audioIn").addEventListener("change", e => { sendFile(e.target.files[0], "audio"); e.target.value = "" });

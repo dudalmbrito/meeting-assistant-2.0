@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+from mover_process import windows_worker_job
+
 TARGET = Path(__file__).resolve().parent
 SELECTION = "docs/coordination/STAGE03_L04B_SELECTED_CONFIGURATION.json"
 VULKAN = "data/temp/stage04/p11/vulkan-manifest.json"
@@ -149,11 +151,21 @@ class Supervisor:
         self.gpu_uuid = gpu_uuid
 
     @contextmanager
-    def process(self, stage, args, *, cwd, minimum_free=0, interactive=False):
+    def process(
+        self,
+        stage,
+        args,
+        *,
+        cwd,
+        minimum_free=0,
+        interactive=False,
+        monitor_resources=False,
+    ):
         if self.cancel.is_set():
             raise Cancelled()
-        before = gpu_snapshot(self.gpu_uuid) if minimum_free else None
-        available = host_free() if minimum_free else None
+        monitor = bool(minimum_free or monitor_resources)
+        before = gpu_snapshot(self.gpu_uuid) if monitor else None
+        available = host_free() if monitor else None
         if minimum_free and (
             before is None
             or before["free_mib"] * 2**20 < minimum_free
@@ -178,7 +190,7 @@ class Supervisor:
         }
         outcome = "failed"
         cleanup = False
-        with log.open("xb") as stream:
+        with windows_worker_job() as attach, log.open("xb") as stream:
             proc = subprocess.Popen(
                 list(map(str, args)),
                 cwd=cwd,
@@ -189,9 +201,18 @@ class Supervisor:
                 creationflags=HIDDEN,
             )
 
+            try:
+                if attach is not None:
+                    attach(proc)
+            except OSError:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=10)
+                raise
+
             def sample():
                 while not flag.wait(1):
-                    if minimum_free:
+                    if monitor:
                         gpu = gpu_snapshot(self.gpu_uuid)
                         if gpu is not None:
                             samples.append(gpu)
@@ -223,7 +244,7 @@ class Supervisor:
                 finally:
                     flag.set()
                     thread.join(timeout=7)
-                    after = gpu_snapshot(self.gpu_uuid) if minimum_free else None
+                    after = gpu_snapshot(self.gpu_uuid) if monitor else None
                     metric = {
                         "stage": stage,
                         "outcome": outcome,
@@ -245,8 +266,16 @@ class Supervisor:
                     ) as out:
                         out.write(json.dumps(metric) + "\n")
 
-    def run(self, stage, args, *, cwd, minimum_free=0, timeout=1800):
-        with self.process(stage, args, cwd=cwd, minimum_free=minimum_free) as (
+    def run(
+        self, stage, args, *, cwd, minimum_free=0, timeout=1800, monitor_resources=False
+    ):
+        with self.process(
+            stage,
+            args,
+            cwd=cwd,
+            minimum_free=minimum_free,
+            monitor_resources=monitor_resources,
+        ) as (
             proc,
             log,
         ):
