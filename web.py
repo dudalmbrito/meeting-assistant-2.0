@@ -439,13 +439,23 @@ class Runner:
                 with mover.gpu_slot(mover.source_root()):
                     self._translations_in_slot(mid, revision)
             except Exception as exc:
-                log.warning("Translation slot unavailable: %s", type(exc).__name__)
-                from mover_delivery_translation import save_translation_state
+                from mover_delivery_translation import (
+                    failure_reason,
+                    save_translation_state,
+                )
 
+                reason = failure_reason(exc)
+                if reason["reason"] == "runtime":
+                    reason["reason"] = "gpu_slot"
+                log.warning(
+                    "Translation slot unavailable: %s %s",
+                    reason["reason"],
+                    reason.get("detail", ""),
+                )
                 failed = {
                     key: value
                     if value["state"] in ("ready", "canonical")
-                    else {"state": "failed", "reason": type(exc).__name__}
+                    else {"state": "failed", **reason}
                     for key, value in states.items()
                 }
                 files = self.files(mid)
