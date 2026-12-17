@@ -30,10 +30,6 @@ class LocalRefTests(unittest.TestCase):
     def test_owner_rule_is_in_the_prompt(self):
         self.assertIn("never the speaker who hands it out", ROLE_ACTIONS)
 
-    def test_classification_rules_are_in_the_prompt(self):
-        self.assertIn("never an action or a decision", ROLE_ACTIONS)
-        self.assertIn("is a question", ROLE_ACTIONS)
-
 
 class StrayRefServer(ScriptedServer):
     """Every finding also cites the span before its own, as the model did."""

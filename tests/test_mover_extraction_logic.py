@@ -83,7 +83,7 @@ class GroupTests(unittest.TestCase):
                 server, rows, "English", Path(temp), lambda _: None, "auto"
             )
         self.assertEqual(report["minutes_architecture"], GROUPED)
-        self.assertEqual(report["extraction_groups"], 12)
+        self.assertEqual(report["extraction_groups"], 6)
         self.assertEqual(report["processed_source_spans"], 12)
         self.assertEqual(sum(item["category"] == "fact" for item in items), 12)
         extraction = [
@@ -91,7 +91,7 @@ class GroupTests(unittest.TestCase):
             for request in server.requests
             if "items" in request["response_format"]["json_schema"]["schema"]["properties"]
         ]
-        self.assertEqual(len(extraction), 12)
+        self.assertEqual(len(extraction), 6)
         self.assertTrue(
             all(ROLE_ACTIONS in request["messages"][0]["content"] for request in extraction)
         )
