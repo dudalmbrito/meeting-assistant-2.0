@@ -481,7 +481,7 @@ const I18N = {
   confirmReprocess:"Criar uma nova reunião com o áudio salvo? O histórico original será mantido.",participantsN:"{n} participantes",
   histPartialTranscript:"Transcrição incompleta; trechos podem faltar.",histPartialMinutes:"Ata parcial; parte do conteúdo não foi processada.",
   histSaved:"Transcrição e ata salvas.",histNoMinutes:"Transcrição salva; ata ainda não gerada.",
-  jobInterrupted:"Processamento interrompido. Consulte a recuperação.",jobError:"Erro no processamento.",
+  jobInterrupted:"Processamento interrompido. Consulte a recuperação.",jobError:"Erro no processamento.",asrDegenerate:"A transcrição saiu degenerada (o mesmo trecho repetido). A ata não foi gerada.",
   liveRecording:"Gravação ao vivo",processing:"Processando",startedAt:"Iniciado às {time}",noSignal:"Sem sinal de áudio por pelo menos cinco segundos.",
   "phase.starting":"Iniciando","phase.decoding":"Lendo áudio","phase.loading":"Carregando modelo","phase.diarizing":"Identificando falantes",
   "phase.transcribing":"Transcrevendo","phase.recording":"Gravando","phase.stopping":"Finalizando","phase.loaded":"Transcrição carregada",
@@ -569,7 +569,7 @@ const I18N = {
   confirmReprocess:"Create a new meeting from the saved audio? The original history is kept.",participantsN:"{n} participants",
   histPartialTranscript:"Incomplete transcript; some excerpts may be missing.",histPartialMinutes:"Partial minutes; some content was not processed.",
   histSaved:"Transcript and minutes saved.",histNoMinutes:"Transcript saved; minutes not created yet.",
-  jobInterrupted:"Processing stopped. See the recovery list.",jobError:"Processing error.",
+  jobInterrupted:"Processing stopped. See the recovery list.",jobError:"Processing error.",asrDegenerate:"The transcript is degenerate (the same fragment repeated). No minutes were generated.",
   liveRecording:"Live recording",processing:"Processing",startedAt:"Started at {time}",noSignal:"No audio signal for at least five seconds.",
   "phase.starting":"Starting","phase.decoding":"Reading audio","phase.loading":"Loading model","phase.diarizing":"Identifying speakers",
   "phase.transcribing":"Transcribing","phase.recording":"Recording","phase.stopping":"Finishing","phase.loaded":"Transcript loaded",
@@ -657,7 +657,7 @@ const I18N = {
   confirmReprocess:"用已保存的音频创建新会议？原有记录会保留。",participantsN:"{n} 位参与者",
   histPartialTranscript:"转写不完整，可能缺少部分片段。",histPartialMinutes:"纪要不完整，部分内容未处理。",
   histSaved:"转写稿和纪要已保存。",histNoMinutes:"转写稿已保存，尚未生成纪要。",
-  jobInterrupted:"处理已中断。请查看可恢复列表。",jobError:"处理出错。",
+  jobInterrupted:"处理已中断。请查看可恢复列表。",jobError:"处理出错。",asrDegenerate:"转写结果异常（同一片段反复出现），未生成会议纪要。",
   liveRecording:"现场录音",processing:"处理中",startedAt:"开始于 {time}",noSignal:"至少五秒没有音频信号。",
   "phase.starting":"正在启动","phase.decoding":"正在读取音频","phase.loading":"正在加载模型","phase.diarizing":"正在识别说话人",
   "phase.transcribing":"正在转写","phase.recording":"正在录音","phase.stopping":"正在结束","phase.loaded":"转写稿已载入",
@@ -983,9 +983,9 @@ function onEvent(ev) {
       break;
     case "phase":
       if (!live) return; live.phase = ev.phase; Object.assign(live, ev.extra || {});
-      if (ev.phase === "error") live.status = t("jobInterrupted");
+      if (ev.phase === "error") live.status = ev.extra?.reason === "asr_degenerate" ? t("asrDegenerate") : t("jobInterrupted");
       if (view.mode === "live") { renderProgressLive(); renderHeaderLive(); if (!live.lines?.length)renderTranscript([],true,live.transcript_partial); if (!live.ata) renderAta(null, ataPlaceholder()) }
-      if (ev.phase === "error") toast(ev.extra?.error || t("jobError"), true);
+      if (ev.phase === "error") toast(ev.extra?.reason === "asr_degenerate" ? t("asrDegenerate") : (ev.extra?.error || t("jobError")), true);
       if (["done","partial","error","cancelled","empty"].includes(ev.phase)) {
         loadHistory(); loadRecovery();
         if (ev.extra?.files) { live.files = ev.extra.files; if (view.mode === "live") renderHeaderLive(); }

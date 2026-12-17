@@ -6,7 +6,66 @@ import os
 import sys
 from pathlib import Path
 
+from mover_asr_quality import RobustDecoding, assess, better
 from mover_product_audio import authorized_path
+
+
+def transcribe_with_quality_gate(
+    pipeline_class, settings, source, prepared_path, meeting_id, language
+):
+    """Run the pinned profile; if its text is degenerate, decode again with the
+    anti-loop options on the same loaded model and keep the better result."""
+    pipeline = pipeline_class(settings=settings)
+
+    def run(engine):
+        return engine.transcribe(
+            source,
+            prepared_path=prepared_path,
+            meeting_id=meeting_id,
+            language=language,
+        ).model_dump(mode="json")
+
+    first = run(pipeline)
+    first_quality = assess(first)
+    record = {"first_pass": first_quality, "second_pass": None, "selected": "first"}
+    chosen, quality = first, first_quality
+    if first_quality["status"] != "ok":
+        robust = RobustDecoding(pipeline._get_backend())
+        second = run(pipeline_class(settings=settings, backend=robust))
+        for call in second.get("decoder_calls") or []:
+            call.setdefault("effective_arguments", {}).update(
+                robust.applied, input_gain=robust.gains
+            )
+        second_quality = assess(second)
+        record["second_pass"] = {
+            **second_quality,
+            "decoder_overrides": robust.applied,
+            "input_gain": robust.gains,
+        }
+        if better(second_quality, first_quality):
+            chosen, quality = second, second_quality
+            record["selected"] = "second"
+            second["asr_seconds_first_pass"] = (first.get("timings") or {}).get(
+                "transcription_seconds"
+            )
+    chosen["asr_quality"] = {**quality, "passes": record}
+    if quality["status"] == "degenerate":
+        chosen["execution_status"] = "partial"
+        chosen.setdefault("warnings", []).append(
+            {
+                "code": "degenerate_transcript",
+                "message": "Whisper output is a repetition loop even after the "
+                "robust second pass; minutes must not be generated.",
+            }
+        )
+    elif quality["status"] == "suspect":
+        chosen.setdefault("warnings", []).append(
+            {
+                "code": "suspected_repetition_windows",
+                "message": "Part of the Whisper output repeats one phrase.",
+            }
+        )
+    return chosen
 
 
 def main():
@@ -63,17 +122,15 @@ def main():
         with os.add_dll_directory(dlls):
             from app.services.transcription.pipeline import BetaTranscriptionPipeline
 
-            result = (
-                BetaTranscriptionPipeline(settings=settings)
-                .transcribe(
-                    source,
-                    prepared_path=prepared_path,
-                    meeting_id=args.meeting_id,
-                    language={"auto": None, "pt": "pt-BR", "en": "en", "zh": "zh-CN"}[
-                        args.language
-                    ],
-                )
-                .model_dump(mode="json")
+            result = transcribe_with_quality_gate(
+                BetaTranscriptionPipeline,
+                settings,
+                source,
+                prepared_path,
+                args.meeting_id,
+                {"auto": None, "pt": "pt-BR", "en": "en", "zh": "zh-CN"}[
+                    args.language
+                ],
             )
     with output.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, ensure_ascii=False)

@@ -30,6 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 
 import app as core
 import mover_mvp as mover
+from mover_asr_quality import assess
 from mover_minutes import DEFAULT_POLICY, DETAIL_LEVELS, generate_minutes
 from app import LABELS, hms, log
 from mover_representation import corrected_rows
@@ -255,6 +256,26 @@ def meeting_language(value):
 
 
 # --------------------------------------------------------------------------- Jobs
+DEGENERATE_STATUS = (
+    "A transcrição saiu degenerada (o mesmo trecho repetido) mesmo após a "
+    "segunda tentativa. A ata não foi gerada."
+)
+
+
+def rows_quality(rows):
+    """Quality verdict of transcript rows: audio rows, a saved transcript or a
+    pasted .txt. Rows have no decoder windows, so only diversity counts."""
+    return assess(
+        {"transcript_original": " ".join(str(row.get("text") or "") for row in rows)}
+    )
+
+
+def asr_quality(source):
+    """The worker's verdict when present, else one computed from the text."""
+    quality = source.get("asr_quality")
+    return quality if isinstance(quality, dict) and "status" in quality else assess(source)
+
+
 def assembly_complete(source, display_rows):
     """Whisper often repeats a short phrase such as "Thank you" in trailing
     silence, and one of those copies can come back without a timestamp. That
@@ -576,7 +597,8 @@ class Runner:
         turns = read_json(work / "diarization.json", {}).get("activities")
         display_rows = corrected_rows(rows, source, turns)
         lines = turn_lines(display_rows, merge=False)
-        complete = assembly_complete(source, display_rows)
+        quality = asr_quality(source)
+        complete = assembly_complete(source, display_rows) and quality["status"] == "ok"
         timed = timestamps_complete(source)
         export = ("\n".join(lines) + "\n").encode("utf-8")
         transcript = self.files(mid).file("transcricao.txt")
@@ -598,6 +620,7 @@ class Runner:
                 "timestamp_complete": timed,
                 "asr_timestamp_complete": source.get("timestamp_complete", True),
                 "text_export_sha256": hashlib.sha256(export).hexdigest(),
+                "asr_quality": quality,
             },
         )
         atomic_bytes(transcript, export)
@@ -753,6 +776,15 @@ class Runner:
         if not rows:
             self.bus.status("Nenhuma fala reconhecida.")
             self.bus.phase("empty")
+            return
+        saved = read_json(self.files(mid).file("transcript.json")) or {}
+        if (
+            saved.get("segments") == rows
+            and (saved.get("asr_quality") or {}).get("status") == "degenerate"
+        ) or rows_quality(rows)["status"] == "degenerate":
+            log.warning("Transcrição degenerada: ata bloqueada para %s", mid)
+            self.bus.status(DEGENERATE_STATUS)
+            self._terminal("error", reason="asr_degenerate", error=DEGENERATE_STATUS)
             return
         ok, msg = (
             product_runtime_status()
