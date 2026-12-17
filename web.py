@@ -33,6 +33,7 @@ import mover_mvp as mover
 from mover_minutes import DEFAULT_POLICY, DETAIL_LEVELS, generate_minutes
 from app import LABELS, hms, log
 from mover_representation import corrected_rows
+from mover_speaker_hints import speaker_suggestions
 from mover_product import (
     LANGUAGES as MEETING_LANGUAGES,
     REVISION,
@@ -1022,6 +1023,7 @@ class Runner:
             "source_turns": turns,
             "playback_available": self.playback_path(mid) is not None,
             **self.translation_view(mid, revision),
+            **speaker_hints_view(saved),
         }
 
 
@@ -1063,6 +1065,17 @@ EXPORT_LABELS = {
         {"prazo": "截止日期", "tarefa": "任务", "responsavel": "负责人"},
     ),
 }
+
+
+def speaker_hints_view(saved):
+    """Name suggestions for diarized speakers. They are shown, never saved as names.
+
+    A pasted .txt has no transcript.json: its speakers are already named."""
+    hints = speaker_suggestions(saved.get("display_turns") or [])
+    return {
+        "speaker_suggestions": hints["suggestions"],
+        "speaker_suggestion_conflicts": hints["conflicts"],
+    }
 
 
 def render_minutes(ata):

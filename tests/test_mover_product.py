@@ -934,6 +934,54 @@ class WebTests(unittest.TestCase):
             files.original(revision)["structured_items"], document()["structured_items"]
         )
 
+    def test_speaker_suggestions_are_shown_but_never_rename(self):
+        web = self.web
+        mid = meeting_id("hints")
+        files = web.runner.files(mid)
+        files.file("transcricao.txt").write_text("[00:00:01] [en] [S01] I'm Laura", encoding="utf-8")
+        turn = {
+            "segment_id": "sv1-0001",
+            "speaker_id": "S01",
+            "speaker_state": "assigned",
+            "attribution_uncertain": False,
+            "text": "Hi, I'm Laura, and I'm the project manager.",
+            "start_seconds": 1.0,
+            "end_seconds": 3.0,
+            "language_code": "en",
+        }
+        write_json(
+            files.file("transcript.json"),
+            {"schema_version": 2, "segments": ROWS, "display_turns": [turn]},
+        )
+        revision = files.publish(document())
+        view = web.runner.meeting(mid)
+        (hint,) = view["speaker_suggestions"]["S01"]
+        self.assertEqual((hint["name"], hint["role"]), ("Laura", "Gerente de projeto"))
+        self.assertEqual(view["speaker_suggestion_conflicts"], [])
+        self.assertEqual(view["speaker_names"], {})
+        self.assertEqual(files.edits()["names"], {})
+        self.assertNotIn("Laura", view["ata"]["acoes"][0]["responsavel"])
+        self.assertNotIn("Laura", web.render_minutes(files.display(revision)))
+
+    def test_pasted_transcript_gets_no_speaker_suggestions(self):
+        web = self.web
+        mid = meeting_id("pasted-hints")
+        files = web.runner.files(mid)
+        files.file("transcricao.txt").write_text(
+            "Ana: Bom dia, eu sou a Renata, relatora.\nBruno: Obrigado\n", encoding="utf-8"
+        )
+        rows = [
+            {"segment_id": "import-000001", "speaker_id": "Ana", "speaker_state": "assigned",
+             "text": "Bom dia, eu sou a Renata, relatora."},
+            {"segment_id": "import-000002", "speaker_id": "Bruno", "speaker_state": "assigned",
+             "text": "Obrigado"},
+        ]
+        write_json(files.file("imported-rows.json"), {"schema_version": 1, "segments": rows})
+        view = web.runner.meeting(mid)
+        self.assertEqual(len(view["source_turns"]), 2)
+        self.assertEqual(view["speaker_suggestions"], {})
+        self.assertEqual(view["speaker_suggestion_conflicts"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

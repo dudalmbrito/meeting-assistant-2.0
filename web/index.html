@@ -251,6 +251,7 @@ body{font-family:"Segoe UI", "Microsoft YaHei", Arial,sans-serif;letter-spacing:
 .evidence-link{border:1px solid #dbe2f0;background:#f2f5fc;color:#33468e;border-radius:5px;padding:3px 7px;cursor:pointer;font-size:11px;font-weight:600;white-space:nowrap}.evidence-link:hover{background:#e2e8f9}.evidence-list{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}.topic{border:none;background:#f7f8fb;border-radius:7px;padding:11px 13px}.list{gap:10px}.sec ul{padding-left:20px;margin:0}.sec li{margin:4px 0}
 .transcript-filters{display:flex;gap:8px;align-items:center}.transcript-filters select{width:auto;max-width:185px;font-size:12px;padding:7px}.filter{width:205px;background:#fff;padding:8px 10px}.tr{padding:4px 24px 24px;overflow:auto;flex:1}.ln{display:grid;grid-template-columns:76px minmax(0,1fr);padding:15px 4px;gap:18px;border-bottom:1px solid #e8edf3;border-left:0;align-items:start}.ln .ts{color:#627289;font-size:12px;padding-top:5px}.turn-head{display:flex;gap:8px;align-items:center;padding-bottom:6px;font-size:13px;font-weight:600}.turn-head .av{width:27px;height:27px}.turn-head .speaker-rename{border:none;background:transparent;color:#253653;font-size:13px;font-weight:650;padding:0;cursor:pointer;text-align:left}.turn-head .lang{padding:2px 6px}.ln .tx{font-size:14px;line-height:1.65;color:#26374a;white-space:pre-wrap}.ln.uncertain-speaker .tx{border-left:2px dashed #b78535;padding-left:10px}.uncertain-label{color:#95611d;background:#fff2da;border-radius:4px;font-size:10px;padding:2px 5px;font-weight:600}.ln:focus{background:#f0f3ff}
 .participant-list{padding:18px 24px;display:grid;gap:10px}.participant-card{display:grid;grid-template-columns:42px minmax(0,1fr) minmax(160px,1.1fr) auto;gap:16px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:15px}.participant-card .av{width:40px;height:40px;font-size:15px}.participant-card strong{display:block;font-size:14px}.participant-card small{color:#6a7890;font-size:12px}.participant-card input{width:100%;padding:8px 10px}.participant-card label{font-size:11px;color:#56657d;display:flex;flex-direction:column;gap:4px}#sampleAudio{margin:0 24px 18px;width:calc(100% - 48px)}
+.speaker-hint{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12.5px;color:#36445c;background:#f5f8fc;border-radius:6px;padding:8px 10px}.speaker-hint small{flex-basis:100%;order:3}.speaker-hint-warning{margin:0;font-size:12px;color:#8a5a00}
 .action-table-wrap{overflow:auto;padding:18px 24px}.review-table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;border:1px solid #e0e5ed;border-radius:8px;overflow:hidden}.review-table th{text-align:left;font-size:12px;color:#516178;background:#f5f7fa;padding:10px;white-space:nowrap}.review-table th:first-child{width:31%}.review-table th:nth-child(2){width:18%}.review-table th:nth-child(3){width:15%}.review-table th:nth-child(4){width:16%}.review-table th:nth-child(5){width:15%}.review-table th:last-child{width:5%}.review-table td{border-top:1px solid #e4e9f0;padding:10px;vertical-align:top}.review-table textarea,.review-table input,.review-table select{width:100%;padding:7px 8px;font-size:12px;min-width:0}.review-table textarea{min-height:65px}.review-table select{min-height:34px}.review-table .remove-action{border:0;background:transparent;color:#9a3d49;font-size:18px;cursor:pointer}.review-table tr.removed{opacity:.5;background:#f8f6f7}.empty-table{padding:14px 24px;color:var(--muted);margin:0}.action-evidence{display:flex;gap:4px;flex-wrap:wrap}#actionReadOnly{padding:18px 24px}.export-option{display:flex;align-items:center;gap:7px;padding:9px 8px;border-bottom:1px solid var(--border);font-size:11px;color:var(--muted)}.action-citation{font-size:11px;color:#54647c}.action-evidence select{max-width:100%;min-height:55px}.evidence-options{max-height:45vh;overflow:auto;margin:10px 0 14px}.evidence-options label{display:flex;gap:10px;padding:9px;border-bottom:1px solid var(--border);font-size:12px;align-items:flex-start}.evidence-options input{flex:none}.evidence-options span{line-height:1.5}#renameValue{padding:8px}#evidenceDialog{width:min(680px,94vw)}.action-number{font-size:11px;color:#65758c;margin:0 0 5px}
 dialog{width:min(520px,94vw);border:1px solid var(--border);border-radius:12px;padding:24px;color:var(--text);box-shadow:0 15px 60px rgba(22,35,64,.26)}dialog::backdrop{background:#18274366}.dialog-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.dialog-header h2{font-size:18px;margin:0}dialog .settings-fields{grid-template-columns:1fr;padding:0;border:0}
 /* Visão geral em cartões */
@@ -977,6 +978,30 @@ function renderAta(a, placeholder) {
 /* ------------------------------------------------------------------ ações da ata */
 const FILE_LABEL = {"transcript.json":"Transcrição estruturada (JSON)","ata.pdf":"Ata (PDF)","ata.docx":"Ata (Word)","ata.md":"Ata (Markdown)","ata.json":"Ata (JSON)","transcricao.txt":"Transcrição (.txt)","gravacao.wav":"Gravação (.wav)"};
 let current = {id:null, hasAta:false};
+// Suggested names come from introductions in the transcript. They only fill the
+// input when the user clicks; saving stays a separate, explicit step.
+function suggestionLabel(s){return [s.name,s.role].filter(Boolean).join(" · ")}
+function suggestionValue(s){return s.name&&s.role?s.name+" ("+s.role+")":(s.name||s.role||"")}
+function minutesClock(t){if(!Number.isFinite(t))return "";const s=Math.max(0,Math.floor(t));return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+function showSpeakerSuggestions(m,editable){
+  const conflicts=m.speaker_suggestion_conflicts||[];
+  if(conflicts.length&&m.speakers.length){
+    const warning=document.createElement("p");warning.className="speaker-hint-warning";
+    warning.textContent=conflicts.map(c=>(c.type==="papel"?"Mesmo papel sugerido para mais de um orador: ":"Mesmo nome sugerido para mais de um orador: ")+c.value+".").join(" ")+" Confira ouvindo.";
+    $("#speakerInputs").prepend(warning);
+  }
+  for(const input of document.querySelectorAll("#speakerInputs input[data-speaker]")){
+    const card=input.closest(".participant-card");
+    for(const s of m.speaker_suggestions?.[input.dataset.speaker]||[]){
+      const value=suggestionValue(s);if(!value||input.value.trim()===value)continue;
+      const box=document.createElement("div");box.className="speaker-hint";
+      box.innerHTML='<span>Sugestão: <strong>'+esc(suggestionLabel(s))+'</strong>'+(s.kind==="passagem"?' (alguém passou a palavra, confira ouvindo o trecho)':'')+'</span><small>“'+esc(s.quote)+'”'+(minutesClock(s.start_seconds)?' · '+minutesClock(s.start_seconds):'')+'</small>';
+      const use=document.createElement("button");use.type="button";use.className="btn sm";use.textContent="Usar sugestão";use.disabled=!editable;
+      use.onclick=()=>{input.value=value;dirtyReview();box.remove()};
+      box.append(use);card.append(box);
+    }
+  }
+}
 function dirtyReview() {
   if(view.mode!=="hist")return;
   reviewDirty=true;$("#editStatus").textContent="Alterações não salvas";$("#editStatus").classList.add("dirty");
@@ -1171,6 +1196,7 @@ function renderReview(m) {
    button.onclick=()=>playSample(m,sample);card.append(avatarBox,description,label,button);return card;
  }));
  if(!m.speakers.length){$("#speakerInputs").innerHTML='<p class="muted">Nenhum falante identificado na transcrição.</p>'}
+ showSpeakerSuggestions(m,editable);
  $("#actionInputs").replaceChildren(...(m.original_actions||[]).map((original,index)=>actionRow({...original,...m.manual_actions?.[index]},index)));
  for(const item of m.manual_added||[])addManualAction(item);
  updateActionCount();renderReadOnlyActions(m.ata);
