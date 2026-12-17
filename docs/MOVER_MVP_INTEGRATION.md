@@ -27,8 +27,8 @@ The smoke interpreter reported Faster-Whisper 1.2.1, CTranslate2 4.9.0, PyAV 18.
 ## Launch and checks
 
 ```powershell
-Set-Location D:\MeetingAssistant-Leonardo
-$env:MOVER_ROOT = 'D:\MeetingAssistant'
+# from this repository's folder; MOVER_ROOT may also come from config.json "mover_root"
+$env:MOVER_ROOT = (Resolve-Path ..\MeetingAssistant).Path
 & "$env:MOVER_ROOT\.venv-diarization\Scripts\python.exe" -B .\web.py
 ```
 
