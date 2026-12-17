@@ -18,6 +18,16 @@ B may be X and A may be Y, both with medium confidence, and a name from
 another cue that disagrees drops the greeting and gives a conflict. A
 suggestion is never applied on its own: the user confirms it.
 
+Other cues work the same way. A nickname ("pode me chamar de Zé") names the
+speaker; a role or title ("Eu sou o Presidente") is never a name. Informal
+and English calls ("Fala, Daniel.", "Deputado X, V.Exa. tem a palavra.",
+"Let's hear from Laura.", "Laura, would you like to start?") count as a
+handover, and "Thanks, X" as a thanks. A roll call ("Renata?" closing a
+speech, answered within ROLL_CALL_SECONDS only with "Presente."/"Here.")
+names who answers, with high confidence when a meeting has
+ROLL_CALL_MANY of them. The time of a suggestion is the start of the turn
+where its quote starts.
+
 Some transcripts come out all lowercase. Only in such a meeting a lowercase
 word after a strong cue ("my name is", "i'm") can be a name, outside a long
 list of common words, and it is suggested with medium confidence. Stops the
@@ -54,7 +64,8 @@ BLOCKED = {
         "Pois", "Olá", "Oi", "Gente", "Pessoal", "Senhor", "Senhora",
         "Senhores", "Senhoras", "Isso", "Ele", "Ela", "Eu", "Você", "O", "Os",
         "As", "Um", "Uma", "Dr", "Dra", "Sr", "Sra", "Doutor", "Doutora",
-        "Deputado", "Deputada", "Professor", "Professora",
+        "Deputado", "Deputada", "Professor", "Professora", "Mr", "Mrs", "Ms",
+        "Sir", "Madam", "Chair", "Chairman", "Chairwoman", "Excelência",
     )
 }
 PARTICLES = {"da", "das", "de", "do", "dos", "e", "van", "von", "del"}
@@ -138,7 +149,7 @@ ROLE_AT_START = re.compile(r"\s*" + ARTICLE + ROLE, re.IGNORECASE)
 
 # Titles before a name; never part of the suggested name.
 TITLE = (
-    r"(?:(?i:dra?|sra?|profa?)\.?|(?i:doutora?|senhora?|deputad[oa]|professora?"
+    r"(?:(?i:dra?|sra?|profa?|mrs?|ms)\.?|(?i:doutora?|senhora?|dona|deputad[oa]|professora?"
     r"|vereadora?|senadora?|ministr[oa]|presidente))"
 )
 TITLES = re.compile(r"(?:" + TITLE + r"\s+)*")
@@ -154,8 +165,15 @@ PASS_TO = re.compile(
 # Name right after the cue: "com a palavra, a Renata", "a palavra está com o Dr. X".
 HANDOVER_BEFORE = re.compile(
     r"(?<![\w'’])(?:com a palavra(?:,\s*|\s+(?:o|a)\s+)(?:(?:o|a)\s+)?"
-    r"|a palavra (?:está|fica) com (?:o|a)\s+|over to you,?\s+)",
+    r"|a palavra (?:está|fica) com (?:o|a)\s+|over to you,?\s+"
+    r"|tem a palavra(?:,\s*|\s+)(?:(?:o|a)\s+)?"
+    r"|let's hear from\s+|let’s hear from\s+|let us hear from\s+|next up is\s+"
+    r"|i'll hand (?:it )?over to\s+|i’ll hand (?:it )?over to\s+|i will hand (?:it )?over to\s+)",
     re.IGNORECASE,
+)
+INFORMAL_CALL = re.compile(
+    r"(?:^|(?<=[.!?…])\s+|(?<=[.!?…]))(?:(?i:então|bom|ok|beleza|agora)[,]?\s+)?"
+    r"(?i:fala|pode falar|diga|sua vez|vai lá),\s*"
 )
 CONVIDO = re.compile(r"(?<![\w'’])convido\s+(?:(?:o|a)\s+)?", re.IGNORECASE)
 CONVIDO_AFTER = re.compile(
@@ -165,7 +183,9 @@ CONVIDO_AFTER = re.compile(
 # Name before the cue: "Renata, pode falar", "Renata, a palavra está contigo".
 HANDOVER_AFTER = re.compile(
     r"\s*,\s*(?:a palavra é sua|a palavra (?:está|fica) (?:contigo|com você|com (?:o senhor|a senhora))"
-    r"|pode falar|por favor|go ahead|your turn)\b",
+    r"|pode falar|por favor|go ahead|your turn"
+    r"|(?:v\.\s?exa\.|vossa excelência|o senhor|a senhora|você)\s+tem a palavra"
+    r"|(?:would you like|do you want) to (?:start|begin|go first))(?![\w'’])",
     re.IGNORECASE,
 )
 NAME_BEFORE = re.compile(
@@ -197,11 +217,43 @@ COURTESY = re.compile(
 # Thanks by name at the start of the next speech: "Muito obrigado, Antônio",
 # "Bem, muito obrigado, Orlando Silva", "Eu que agradeço, doutor Gustavo".
 THANKS = re.compile(
-    r"\s*(?:(?:bem|bom|então|olha|ok|sim)[,.]?\s+)?"
+    r"\s*(?:(?:bem|bom|então|olha|ok|okay|sim|well|great|right|alright|yes|yeah)[,.!]?\s+)?"
     r"(?:(?:muito\s+)?obrigad[oa][.!]?\s+)*"
-    r"(?:(?:muito\s+)?obrigad[oa],?|eu (?:é )?que agradeço,?)\s+",
+    r"(?:(?:muito\s+)?obrigad[oa],?|eu (?:é )?que agradeço,?"
+    r"|(?:thanks|thank you)(?:\s+(?:so|very)\s+much|\s+a\s+lot)?,?)\s+",
     re.IGNORECASE,
 )
+
+
+# "Pode me chamar de Zé", "sou conhecido como Tião": the speaker's own name.
+NICKNAME = re.compile(
+    r"(?<![\w'’])(?:pode me chamar de|podem me chamar de|me chamam de"
+    r"|sou conhecid[oa] como|sou conhecid[oa] por)\s+",
+    re.IGNORECASE,
+)
+NOT_NICKNAMES = {
+    "chato", "chata", "louco", "louca", "maluco", "maluca", "doido", "doida",
+    "burro", "burra", "bobo", "boba", "você", "voce", "qualquer", "como",
+    "senhor", "senhora", "amigo", "amiga", "querido", "querida",
+}
+# Roll call: the caller's speech ends with a bare name and "?" ("Renata?",
+# "Ana. Dr. Paulo?"), and the next speaker answers only with presence.
+ROLL_CALL = re.compile(r"(?:^|(?<=[.!?…])\s*)(?P<call>[A-ZÀ-ÖØ-Þ][^.!?…]{0,60}?)\s*\?\s*$")
+PRESENCE = re.compile(
+    r"(?i:(?:(?:sim|yes|yeah)[,!.]?\s+)?(?:presente|aqui|estou aqui|tô aqui|aqui estou"
+    r"|pronto|pronta|here|present|i'm here|i’m here|i am here)"
+    r"(?:[,!]?\s+(?:sim|yes|presidente|senhor presidente|senhora presidenta?"
+    r"|deputad[oa]|professora?|sir|madam))?)"
+)
+ROLL_CALL_SECONDS = 10
+ROLL_CALL_MANY = 3
+# Roles and titles are never names: "Eu sou o Presidente" gives a role.
+NOT_NAMES = {
+    word
+    for role in ROLE_LABELS
+    for word in role.split()
+} | {"presidente", "presidenta", "vice-presidente", "deputado", "deputada", "senador",
+     "senadora", "vereador", "vereadora", "ministro", "ministra", "doutor", "doutora"}
 
 
 # Greetings that may carry a name: "Boa tarde, Professor Serginho", "Hi John".
@@ -489,6 +541,7 @@ def blocks(turns):
             previous["text"] = joined + " " + stripped
             previous["edges"].extend((s + offset, e + offset) for s, e in edges)
             previous["segment_ids"].append(segment)
+            previous["turn_starts"].append((len(joined) + 1, turn.get("start_seconds")))
             if turn.get("end_seconds") is not None:
                 previous["end_seconds"] = turn["end_seconds"]
             continue
@@ -499,11 +552,23 @@ def blocks(turns):
                 "text": stripped,
                 "edges": [(s - lead, e - lead) for s, e in edges or []],
                 "segment_ids": [segment],
+                "turn_starts": [(0, turn.get("start_seconds"))],
                 "start_seconds": turn.get("start_seconds"),
                 "end_seconds": turn.get("end_seconds"),
             }
         )
     return result
+
+
+def time_at(block, position):
+    """Start of the turn holding block text position, else the block start."""
+    found = block["start_seconds"]
+    for offset, seconds in block.get("turn_starts") or []:
+        if offset > position:
+            break
+        if seconds is not None:
+            found = seconds
+    return found
 
 
 def on_edge(block, start, end):
@@ -517,6 +582,7 @@ def suggestion(name, role, kind, block, start, end, extra_ids=(), confidence=Non
     quote = quote_around(block["text"], start, end)
     if not quote or quote not in block["text"]:
         return None
+    left = block["text"].find(quote, max(0, start - QUOTE_LIMIT))
     return {
         "name": name,
         "role": ROLE_LABELS[role.casefold()] if role else None,
@@ -524,7 +590,7 @@ def suggestion(name, role, kind, block, start, end, extra_ids=(), confidence=Non
         "confidence": confidence or ("alta" if kind == "autoapresentacao" else "media"),
         "quote": quote,
         "segment_ids": list(dict.fromkeys([*block["segment_ids"], *extra_ids])),
-        "start_seconds": block["start_seconds"],
+        "start_seconds": time_at(block, left if left >= 0 else start),
     }
 
 
@@ -570,7 +636,11 @@ def introductions(all_blocks, index, lowercase=False):
     text, found = block["text"], []
     for cue in NAME_INTRO.finditer(text):
         name, end = proper_name(text, cue.end())
-        if name:
+        if name and folded(name)[0] not in NOT_NAMES:
+            found.append(named(all_blocks, index, name, cue.start(), end))
+    for cue in NICKNAME.finditer(text):
+        name, end = person(text, cue.end())
+        if name and folded(name)[0] not in NOT_NICKNAMES | NOT_NAMES:
             found.append(named(all_blocks, index, name, cue.start(), end))
     for cue in SPEAKING.finditer(text):
         name, end = proper_name(text, cue.end())
@@ -707,6 +777,10 @@ def handover_names(text):
         name, end = person(text, cue.end())
         if name:
             found.append((name, cue.start(), end))
+    for cue in INFORMAL_CALL.finditer(text):
+        name, end = person(text, cue.end())
+        if name:
+            found.append((name, cue.start(), end))
     for cue in CONVIDO.finditer(text):
         name, end = person(text, cue.end())
         if name and CONVIDO_AFTER.match(text, end):
@@ -736,8 +810,8 @@ def window_suggestion(name, kind, win, start, end):
     for block, offset in win["parts"]:
         if offset < left + len(quote) and left < offset + len(block["text"]):
             ids.extend(block["segment_ids"])
-            if begins is None and offset + len(block["text"]) > start:
-                begins = block["start_seconds"]
+            if begins is None and offset + len(block["text"]) > left:
+                begins = time_at(block, max(0, left - offset))
     return {
         "name": name,
         "role": None,
@@ -802,6 +876,36 @@ def thanks(all_blocks, index):
         return None, None
     win = {"text": block["text"], "parts": [(block, 0)]}
     return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue.start(), end)
+
+
+def roll_call(all_blocks, index):
+    """The roll-call suggestion for this eligible block's speaker, or None."""
+    block = all_blocks[index]
+    first = re.split(r"(?<=[.!?…])\s+", block["text"].strip(), maxsplit=1)[0]
+    if not PRESENCE.fullmatch(first.rstrip(".!…").strip()):
+        return None
+    if block["edges"]:
+        return None
+    win = window(all_blocks, index)
+    begins = block["start_seconds"]
+    if (
+        not win
+        or win["end_seconds"] is None
+        or begins is None
+        or not 0 <= begins - win["end_seconds"] <= ROLL_CALL_SECONDS
+    ):
+        return None
+    text = win["text"].rstrip()
+    cue = ROLL_CALL.search(text)
+    if not cue:
+        return None
+    name, end = person(text, cue.start("call"))
+    if not name or end != cue.end("call") or folded(name)[0] in NOT_NAMES:
+        return None
+    name_start = text.rindex(name, cue.start("call"), end)
+    if not trusted(win, name_start, name_start + len(name)):
+        return None
+    return window_suggestion(name, "chamada", win, cue.start("call"), end)
 
 
 def greeted(text, *, before=None):
@@ -916,11 +1020,15 @@ def floor_names(items):
         return [], " / ".join(names)
     (group,) = groups
     kinds = {item["kind"] for item in group}
-    best = next((i for i in group if i["kind"] == "passagem"), group[0])
+    best = next(
+        (i for kind in ("passagem", "chamada") for i in group if i["kind"] == kind), group[0]
+    )
     combined = dict(best)
+    if any(item["confidence"] == "alta" for item in group):
+        combined["confidence"] = "alta"
     combined["name"] = max((i["name"] for i in group), key=len)
     combined["segment_ids"] = list(dict.fromkeys(x for i in group for x in i["segment_ids"]))
-    if kinds == {"passagem", "agradecimento"}:
+    if {"passagem", "agradecimento"} <= kinds:
         combined["confidence"] = "alta"
         confirmation = next(i for i in group if i["kind"] == "agradecimento")
         combined["confirmation_quote"] = confirmation["quote"]
@@ -956,7 +1064,7 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor, greeting = {}, {}, {}
+    found, floor, greeting, calls = {}, {}, {}, []
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
             continue
@@ -969,6 +1077,13 @@ def speaker_suggestions(turns):
             floor.setdefault(thanked, []).append(item)
         for speaker, item in greetings(all_blocks, index):
             greeting.setdefault(speaker, []).append(item)
+        item = roll_call(all_blocks, index)
+        if item:
+            calls.append((block["speaker_id"], item))
+    for speaker, item in calls:
+        if len(calls) >= ROLL_CALL_MANY:
+            item["confidence"] = "alta"
+        floor.setdefault(speaker, []).append(item)
     conflicts = []
     for speaker, items in floor.items():
         kept, clash = floor_names(items)

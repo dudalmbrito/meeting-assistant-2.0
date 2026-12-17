@@ -261,7 +261,7 @@ class SpeakerHintsTest(unittest.TestCase):
     def test_capitalized_transcript_keeps_requiring_a_capital(self):
         turns = [
             turn(1, "s1", "Hello everyone, I'm laura, and we will look at the Remote Control today.", 1),
-            turn(2, "s2", "Thanks Laura. The Budget is Twelve Euros, said Marketing in Paris.", 5),
+            turn(2, "s2", "Thanks for that. The Budget is Twelve Euros, said Marketing in Paris.", 5),
         ]
         self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
 
@@ -605,3 +605,191 @@ class GreetingExchangeTest(unittest.TestCase):
         result = speaker_suggestions(turns)
         self.assertEqual(only(result, "s2"), [("Renata Souza", "Relatora", "autoapresentacao", "alta")])
         self.assertEqual(result["conflicts"], [])
+
+
+class QuoteTimeTest(unittest.TestCase):
+    def test_time_is_the_turn_where_the_quote_starts(self):
+        turns = [
+            turn(1, "s1", "Bom dia a todos, vamos começar a reunião de hoje com a pauta de sempre.", 10, end=20),
+            turn(2, "s1", LONG, 20, end=60),
+            turn(3, "s1", "Passo a palavra à Renata.", 61, end=63),
+            turn(4, "s2", "Obrigada.", 64),
+        ]
+        (item,) = speaker_suggestions(turns)["suggestions"]["s2"]
+        self.assertEqual(item["kind"], "passagem")
+        self.assertIn("Passo a palavra à Renata.", item["quote"])
+        self.assertFalse(item["quote"].startswith("Bom dia"))
+        self.assertEqual(item["start_seconds"], 20)
+
+    def test_introduction_late_in_a_block_gets_its_own_time(self):
+        turns = [
+            turn(1, "s1", LONG, 10, end=50),
+            turn(2, "s1", LONG, 50, end=90),
+            turn(3, "s1", "E para terminar: meu nome é Renata.", 90, end=93),
+        ]
+        (item,) = speaker_suggestions(turns)["suggestions"]["s1"]
+        self.assertEqual(item["name"], "Renata")
+        self.assertEqual(item["start_seconds"], 50)
+
+
+def roll(call, reply, *, gap=2, start=10):
+    return [turn(1, "s1", call, start, end=start + 4), turn(2, "s2", reply, start + 4 + gap, end=start + 6 + gap)]
+
+
+class RollCallTest(unittest.TestCase):
+    def test_single_roll_call_is_medium(self):
+        for call, reply, name in (
+            ("Vamos à chamada. Renata Souza?", "Presente.", "Renata Souza"),
+            ("Vamos à chamada. Dra. Silvia?", "Aqui, presidente.", "Silvia"),
+            ("Ana. Pedro Lima?", "Sim, presente.", "Pedro Lima"),
+            ("Let's take the roll. Mary?", "Here.", "Mary"),
+            ("John Smith?", "Yes, here.", "John Smith"),
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(only(speaker_suggestions(roll(call, reply)), "s2"),
+                                 [(name, None, "chamada", "media")])
+
+    def test_three_roll_calls_are_high(self):
+        turns = [
+            *roll("Chamada. Renata?", "Presente.", start=10),
+            turn(3, "s1", "Paulo?", 20, end=21), turn(4, "s3", "Aqui.", 22, end=23),
+            turn(5, "s1", "Silvia?", 24, end=25), turn(6, "s4", "Estou aqui.", 26, end=27),
+        ]
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Renata", None, "chamada", "alta")])
+        self.assertEqual(only(result, "s3"), [("Paulo", None, "chamada", "alta")])
+        self.assertEqual(only(result, "s4"), [("Silvia", None, "chamada", "alta")])
+
+    def test_not_a_roll_call(self):
+        for call, reply, gap in (
+            ("Renata?", "Presente.", 15),                           # too late
+            ("Renata?", "Presente, e quero falar da pauta.", 2),    # more than presence
+            ("Renata?", "Eu acho que sim, vamos ver.", 2),           # not presence
+            ("Renata, você me ouve?", "Presente.", 2),               # not a bare name
+            ("Quem vai começar, Renata ou Paulo?", "Aqui.", 2),      # not a bare name
+            ("Presidente?", "Presente.", 2),                         # a title
+            ("vamos lá, renata?", "presente.", 2),                   # no capital
+        ):
+            with self.subTest(call=call, reply=reply):
+                self.assertEqual(speaker_suggestions(roll(call, reply, gap=gap))["suggestions"], {})
+
+    def test_roll_call_with_a_third_speaker_in_between_names_nobody(self):
+        turns = [
+            turn(1, "s1", "Renata?", 10, end=11),
+            turn(2, "s3", "Pela ordem.", 11, end=12),
+            turn(3, "s2", "Presente.", 13, end=14),
+        ]
+        self.assertEqual(only(speaker_suggestions(turns), "s2"), [])
+
+
+class InformalHandoverTest(unittest.TestCase):
+    def test_informal_calls(self):
+        cases = {
+            "Bom, chegou a hora. Fala, Daniel.": "Daniel",
+            "Ok, entendi o ponto. Pode falar, Ana.": "Ana",
+            "Diga, Pedro.": "Pedro",
+            "Já falei demais. Sua vez, Marcos.": "Marcos",
+            "Vai lá, Júlia!": "Júlia",
+            "Tem a palavra o Deputado Carlos Souza.": "Carlos Souza",
+            "Tem a palavra a Renata.": "Renata",
+            "Deputado Carlos Souza, V.Exa. tem a palavra.": "Carlos Souza",
+            "Deputada Ana Lima, Vossa Excelência tem a palavra.": "Ana Lima",
+        }
+        for call, name in cases.items():
+            with self.subTest(call=call):
+                self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                                 [(name, None, "passagem", "media")])
+
+    def test_informal_call_and_thanks_agree(self):
+        turns = handover_case("Fala, Daniel.", thanks="Obrigado, Daniel. Seguimos.")
+        self.assertEqual(only(speaker_suggestions(turns), "s2"), [("Daniel", None, "passagem", "alta")])
+
+    def test_not_an_informal_call(self):
+        for call in (
+            "V.Exa. tem a palavra.",                                  # no name
+            "O senhor está com a palavra.",                           # no name
+            "Ele fala, Daniel, que o prazo é curto.",                 # "fala" is not at a sentence start
+            "Fala, Daniel. " + LONG,                                 # in the middle of the speech
+            "Fala, pessoal.",                                         # a group
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+        self.assertEqual(speaker_suggestions(handover_case("Fala, Daniel.", gap=40))["suggestions"], {})
+
+
+class NicknameTest(unittest.TestCase):
+    def test_nicknames(self):
+        for text, name in (
+            ("Meu nome é complicado, pode me chamar de Zé.", "Zé"),
+            ("Aqui na fábrica eu sou conhecido como Tião Carreiro.", "Tião Carreiro"),
+            ("Todo mundo me chama, quer dizer, me chamam de Lu.", "Lu"),
+            ("Podem me chamar de Dona Maria.", "Maria"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(only(speaker_suggestions([turn(1, "s1", text, 1)]), "s1"),
+                                 [(name, None, "autoapresentacao", "alta")])
+
+    def test_not_nicknames(self):
+        for text in (
+            "Pode me chamar de chato, mas eu discordo.",
+            "Pode me chamar de Chato, mas eu discordo.",
+            "Pode me chamar de você mesmo.",
+            "Me chamam de Senhor aqui.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 1)])["suggestions"], {})
+
+    def test_role_is_not_a_name(self):
+        result = speaker_suggestions([turn(1, "s1", "Eu sou o Presidente atualmente desta comissão.", 1)])
+        self.assertEqual(only(result, "s1"), [(None, "Presidente", "autoapresentacao", "alta")])
+
+
+class EnglishCuesTest(unittest.TestCase):
+    def test_english_thanks(self):
+        for thanks, name in (
+            ("Thanks, Laura. Let's move on.", "Laura"),
+            ("Thank you, David. That was clear.", "David"),
+            ("Thanks so much, Mary Jones, for the update.", "Mary Jones"),
+            ("Great, thank you very much, Andrew.", "Andrew"),
+            ("Thank you, Dr. Smith.", "Smith"),
+        ):
+            with self.subTest(thanks=thanks):
+                turns = [turn(1, "s2", "That's all from me.", 10, end=20), turn(2, "s1", thanks, 22)]
+                self.assertEqual(only(speaker_suggestions(turns), "s2"),
+                                 [(name, None, "agradecimento", "media")])
+
+    def test_english_thanks_that_name_nobody(self):
+        for thanks in ("Thank you, everyone.", "Thanks, guys.", "Thank you, Mr. Chairman.", "Thank you, sir.",
+                       "So we agreed on that, thanks, Laura."):
+            with self.subTest(thanks=thanks):
+                turns = [turn(1, "s2", "That's all from me.", 10, end=20), turn(2, "s1", thanks, 22)]
+                self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_english_invites(self):
+        cases = {
+            "That covers the budget. Let's hear from Laura.": "Laura",
+            "Next up is David Brown.": "David Brown",
+            "I'll hand over to Mary.": "Mary",
+            "I'll hand it over to Andrew now.": "Andrew",
+            "Laura, would you like to start?": "Laura",
+            "So, David, do you want to go first?": "David",
+        }
+        for call, name in cases.items():
+            with self.subTest(call=call):
+                self.assertEqual(only(speaker_suggestions(handover_case(call)), "s2"),
+                                 [(name, None, "passagem", "media")])
+
+    def test_english_invite_with_thanks_is_high(self):
+        turns = handover_case("Let's hear from Laura.", thanks="Thank you, Laura. Next item.")
+        self.assertEqual(only(speaker_suggestions(turns), "s2"), [("Laura", None, "passagem", "alta")])
+
+    def test_english_invites_that_name_nobody(self):
+        for call in (
+            "Let's hear from Laura. " + LONG,          # middle of the speech
+            "Let's hear from everyone.",
+            "Would you like to start?",
+            "Next up is the budget.",
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(speaker_suggestions(handover_case(call))["suggestions"], {})
+        self.assertEqual(speaker_suggestions(handover_case("Let's hear from Laura.", gap=45))["suggestions"], {})
