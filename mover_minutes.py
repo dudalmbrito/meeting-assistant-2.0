@@ -1146,7 +1146,13 @@ def legacy_minutes(items):
     return {
         "titulo": "",
         "resumo": "\n".join(pick("summary")),
-        "topicos": [{"titulo": text, "resumo": ""} for text in pick("topic")],
+        "topicos": [
+            {"titulo": item["label"], "resumo": item["text"]}
+            if item.get("label")
+            else {"titulo": item["text"], "resumo": ""}
+            for item in items
+            if item["category"] == "topic"
+        ],
         "decisoes": pick("decision"),
         "acoes": [
             {

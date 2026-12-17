@@ -16,6 +16,7 @@ from mover_release_runtime import (
 )
 from mover_minutes import DEFAULT_POLICY, OutputLimit, minutes_server
 from mover_minutes_v3 import detailed_corrected, write
+from mover_topic_labels import topic_labels
 
 ARCHITECTURE = "mover-e11-d-v1"
 LONG = "mover-e11-d-sequential-unvalidated-v1"
@@ -211,6 +212,26 @@ def generate(server, rows, language, work, status, content_kind):
     else:
         report["overview_status"] = "requires_review"
         items = [summary, *ledger]
+    # Headings are display text outside the sealed plan, so they bypass the
+    # budget checks and never change the extraction or the overview.
+    if any(item.get("category") == "topic" for item in ledger):
+        try:
+            labels = topic_labels(
+                lambda messages, schema: ConditionServer.generate(
+                    wrapped, messages, schema
+                ),
+                ledger,
+                language,
+            )
+        except mover.Cancelled:
+            raise
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+            report["topic_labels_status"] = "unavailable"
+            report["topic_labels_issue"] = type(error).__name__
+        else:
+            for index, label in labels.items():
+                ledger[index]["label"] = label
+            report["topic_labels_status"] = "generated"
     write(work / "minutes-coverage.json", report)
     return items, title, report
 

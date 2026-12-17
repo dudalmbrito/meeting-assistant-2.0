@@ -621,8 +621,12 @@ class MeetingFiles:
             field = category_fields.get(category)
             if category == "topic":
                 topics = output.get("topicos", [])
-                if ordinal < len(topics) and topics[ordinal].get("titulo") == previous:
-                    topics[ordinal]["titulo"] = corrected
+                if ordinal < len(topics):
+                    # A generated heading keeps the sentence in resumo.
+                    for key in ("resumo", "titulo"):
+                        if topics[ordinal].get(key) == previous:
+                            topics[ordinal][key] = corrected
+                            break
             elif field:
                 values = output.get(field, [])
                 if ordinal < len(values) and values[ordinal] == previous:

@@ -956,7 +956,7 @@ function renderAta(a, placeholder) {
   if(a.resumo)sections.push(sec(T.resumo,`<p class="summary">${esc(cleanText(a.resumo))}</p>`+summaryReferences((a.structured_items||[]).filter(x=>x.category==="summary").flatMap(x=>x.evidence||[])),0,"summary-sec"));
   if(a.topicos?.length)sections.push(sec(T.topicos,'<div class="topics">'+a.topicos.map((t,i)=>{
     const [title,body]=topicParts(cleanText(t.titulo),cleanText(t.resumo));
-    const item=(a.structured_items||[]).find(x=>x.category==="topic"&&x.text===t.titulo);
+    const item=(a.structured_items||[]).find(x=>x.category==="topic"&&(x.text===t.resumo||x.text===t.titulo));
     const refs=item?.evidence?.length?'<div class="evidence-list">'+item.evidence.map(evidenceLink).join("")+"</div>":"";
     const head=title?`<h5>${esc(title)}</h5>`:`<p>${esc(body)}</p>`;
     return `<article class="topic"><div class="topic-head"><span class="topic-n">${i+1}</span>${head}</div>${title&&body?`<p>${esc(body)}</p>`:""}${refs}</article>`;
