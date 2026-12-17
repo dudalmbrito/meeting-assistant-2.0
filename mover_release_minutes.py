@@ -24,14 +24,17 @@ LONG = "mover-e11-d-sequential-unvalidated-v1"
 GROUPED = "mover-e11-d-grouped-v1"
 # Each extraction call still returns at most six findings. A long transcript
 # that fits one context is split into a few contiguous groups instead, so a
-# 25-minute hearing gets several calls of six findings, not six in total.
-GROUP_CHARS = 6000
+# 20-minute meeting gets several calls of six findings, not six in total.
+GROUP_CHARS = 3000
 MAX_GROUPS = 6
 ROLE_ACTIONS = (
     "An instruction that assigns future work to a participant by name or role, "
     "such as 'you will', 'you are going to' or 'as the designer, you', is an action. "
     "List it in actions with that name or role, copied from the evidence, as owner, "
-    "even when a related decision is also listed."
+    "even when a related decision is also listed. "
+    "Something that already happened, such as an invitation, an opening or a "
+    "speaker handing over the floor, is a fact, never an action or a decision. "
+    "A decision is a choice the participants agree on in this meeting."
 )
 SEED = 42
 TEMPERATURE = 0.1

@@ -15,7 +15,8 @@ from mover_release_minutes import (
     generate,
 )
 from test_mover_release_minutes import ScriptedServer, evidence
-from web import assembly_complete
+from mover_product import participant_labels
+from web import assembly_complete, timestamps_complete
 
 SENTENCE = "A comissão discutiu os dados de acidentes nas rodovias federais. "
 HEARING = [
@@ -82,7 +83,7 @@ class GroupTests(unittest.TestCase):
                 server, rows, "English", Path(temp), lambda _: None, "auto"
             )
         self.assertEqual(report["minutes_architecture"], GROUPED)
-        self.assertEqual(report["extraction_groups"], 4)
+        self.assertEqual(report["extraction_groups"], 6)
         self.assertEqual(report["processed_source_spans"], 12)
         self.assertEqual(sum(item["category"] == "fact" for item in items), 12)
         extraction = [
@@ -90,7 +91,7 @@ class GroupTests(unittest.TestCase):
             for request in server.requests
             if "items" in request["response_format"]["json_schema"]["schema"]["properties"]
         ]
-        self.assertEqual(len(extraction), 4)
+        self.assertEqual(len(extraction), 6)
         self.assertTrue(
             all(ROLE_ACTIONS in request["messages"][0]["content"] for request in extraction)
         )
@@ -122,6 +123,54 @@ class AssemblyTests(unittest.TestCase):
         failed = {"text_assembly_complete": False, "execution_status": "partial"}
         self.assertFalse(assembly_complete(failed, self.rows(["suspected_repetition"])))
         self.assertTrue(assembly_complete({"text_assembly_complete": True}, []))
+
+
+class TimestampTests(unittest.TestCase):
+    @staticmethod
+    def source(*items):
+        return {"timestamp_complete": False, "unassignable_content": list(items)}
+
+    def test_short_zero_duration_words_keep_timestamps_complete(self):
+        words = [
+            {"reason": "zero_duration_timestamp", "raw_start": 12.4, "text": "Okay"},
+            {"reason": "zero_duration_timestamp", "raw_start": 80, "text": "Yeah"},
+        ]
+        self.assertTrue(timestamps_complete(self.source(*words)))
+        self.assertTrue(timestamps_complete({"timestamp_complete": True}))
+
+    def test_really_untimed_words_keep_partial(self):
+        zero = {"reason": "zero_duration_timestamp", "raw_start": 3.0}
+        self.assertFalse(
+            timestamps_complete(self.source({**zero, "text": "one two three four"}))
+        )
+        self.assertFalse(
+            timestamps_complete(
+                self.source(
+                    {
+                        "reason": "untimed_segment_not_wholly_inside_core",
+                        "raw_start": 3.0,
+                        "text": "Okay",
+                    }
+                )
+            )
+        )
+        self.assertFalse(
+            timestamps_complete(self.source({**zero, "raw_start": None, "text": "Okay"}))
+        )
+        self.assertFalse(timestamps_complete({"timestamp_complete": False}))
+
+
+class LabelTests(unittest.TestCase):
+    def test_imported_speakers_keep_their_names(self):
+        rows = [
+            {"segment_id": "call:seg1", "speaker_id": "speaker_002"},
+            {"segment_id": "import-000001", "speaker_id": "Renata Rothje Ruiz"},
+            {"segment_id": "call:seg2", "speaker_id": "speaker_001"},
+        ]
+        labels = participant_labels(iter(rows), {"speaker_002": "Ana"})
+        self.assertEqual(labels["Renata Rothje Ruiz"], "Renata Rothje Ruiz")
+        self.assertEqual(labels["speaker_002"], "Ana")
+        self.assertTrue(labels["speaker_001"].startswith("Speaker "))
 
 
 class MarkdownTests(unittest.TestCase):

@@ -274,6 +274,20 @@ def assembly_complete(source, display_rows):
     )
 
 
+def timestamps_complete(source):
+    """Short words with a zero-length timestamp still have a known position.
+    Only words whose time is really unknown make the transcript partial."""
+    if source.get("timestamp_complete", True):
+        return True
+    untimed = source.get("unassignable_content") or []
+    return bool(untimed) and all(
+        item.get("reason") == "zero_duration_timestamp"
+        and isinstance(item.get("raw_start"), (int, float))
+        and len(str(item.get("text", "")).split()) <= 2
+        for item in untimed
+    )
+
+
 class Runner:
     def __init__(self, cfg, bus):
         self.cfg = cfg
@@ -536,6 +550,7 @@ class Runner:
         display_rows = corrected_rows(rows, source, turns)
         lines = turn_lines(display_rows, merge=False)
         complete = assembly_complete(source, display_rows)
+        timed = timestamps_complete(source)
         export = ("\n".join(lines) + "\n").encode("utf-8")
         transcript = self.files(mid).file("transcricao.txt")
         sidecar = self.files(mid).file("transcript.json")
@@ -553,7 +568,8 @@ class Runner:
                 "language_spans": source["language_spans"],
                 "text_assembly_complete": complete,
                 "asr_text_assembly_complete": source["text_assembly_complete"],
-                "timestamp_complete": source.get("timestamp_complete", True),
+                "timestamp_complete": timed,
+                "asr_timestamp_complete": source.get("timestamp_complete", True),
                 "text_export_sha256": hashlib.sha256(export).hexdigest(),
             },
         )
@@ -562,8 +578,7 @@ class Runner:
             {
                 "type": "transcript",
                 "lines": lines,
-                "partial": not complete
-                or not source.get("timestamp_complete", True),
+                "partial": not complete or not timed,
             }
         )
 
@@ -694,6 +709,14 @@ class Runner:
         else:
             rows = mover.import_rows(lines)
             partial = False
+            write_json(
+                files.file("imported-rows.json"),
+                {
+                    "schema_version": 1,
+                    "segments": rows,
+                    "text_export_sha256": hashlib.sha256(transcript).hexdigest(),
+                },
+            )
         self.bus.publish({"type": "transcript", "lines": lines, "partial": partial})
         with mover.gpu_slot(mover.source_root()):
             self.finish(mid, rows, lang, fonte, dur, self._work(mid), policy)

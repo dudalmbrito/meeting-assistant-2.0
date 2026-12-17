@@ -211,9 +211,18 @@ def turn_groups(rows, *, merge=True):
 
 
 def participant_labels(rows, names):
+    rows = list(rows)
     speakers = sorted({row["speaker_id"] for row in rows if row.get("speaker_id")})
+    # Diarized speakers get anonymous IDs. An imported transcript names them.
+    named = {
+        row["speaker_id"]
+        for row in rows
+        if row.get("speaker_id")
+        and str(row.get("segment_id", "")).startswith("import-")
+    }
     return {
-        speaker: names.get(speaker) or f"Speaker {index}"
+        speaker: names.get(speaker)
+        or (speaker if speaker in named else f"Speaker {index}")
         for index, speaker in enumerate(speakers, 1)
     }
 
@@ -378,7 +387,11 @@ class MeetingFiles:
         )
 
     def rows(self):
-        return read_json(self.file("transcript.json"), {}).get("segments", [])
+        path = self.file("transcript.json")
+        if not path.is_file():
+            # A pasted .txt has no audio sidecar, only the rows it was split into.
+            path = self.file("imported-rows.json")
+        return read_json(path, {}).get("segments", [])
 
     def update_edits(
         self,
@@ -654,6 +667,17 @@ class MeetingFiles:
             for cite in item.get("evidence", []):
                 key = cite["segment_id"]
                 ids = output.get("evidence_source_segments", {}).get(key, [key])
+                # A word Whisper returned with a zero-length timestamp has no
+                # speaker claim of its own. It does not make the quote uncertain.
+                ids = [
+                    i
+                    for i in ids
+                    if not (
+                        str(i).startswith("unassignable-")
+                        and i in rows
+                        and rows[i].get("speaker_state") == "no_timestamp"
+                    )
+                ] or ids
                 speakers = {
                     rows[i].get("speaker_id")
                     for i in ids
@@ -664,15 +688,8 @@ class MeetingFiles:
                     for i in ids
                 ):
                     uncertain_evidence.add(key)
-                if (
-                    len(speakers) == 1
-                    and all(
-                        i in rows and rows[i].get("speaker_state") == "assigned"
-                        for i in ids
-                    )
-                    and next(iter(speakers)) in names
-                ):
-                    evidence_participants[key] = names[next(iter(speakers))]
+                elif next(iter(speakers)) in labels:
+                    evidence_participants[key] = labels[next(iter(speakers))]
         manual = edits["actions"].get(revision, {})
         for index, action in enumerate(displayed):
             fields = manual.get(str(index), {})
