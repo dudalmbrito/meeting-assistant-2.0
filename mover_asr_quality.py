@@ -29,7 +29,6 @@ MIN_UNITS = 20
 DEGENERATE_TOP_SHARE = 0.5
 DEGENERATE_LOOPED_SHARE = 0.5
 SUSPECT_TOP_SHARE = 0.2
-SUSPECT_LOOPED_SHARE = 0.15
 
 # Second pass: the decoding that Whisper's reference implementation uses
 # against loops. The temperature ladder re-decodes a window whose compression
@@ -108,7 +107,10 @@ def assess(result):
             reasons.append("most_windows_looped")
     status = "degenerate" if reasons else "ok"
     if status == "ok" and total >= MIN_UNITS:
-        if metrics["looped_character_share"] >= SUSPECT_LOOPED_SHARE:
+        # Even one looped window loses real speech (AISHELL-4 without the
+        # temperature ladder: one 30 s window of "雷"; another real meeting: a
+        # Q&A stretch of one repeated filler), so it is worth the second pass.
+        if looped_windows:
             reasons.append("some_windows_looped")
         if metrics["top_unit_share"] >= SUSPECT_TOP_SHARE:
             reasons.append("low_diversity")

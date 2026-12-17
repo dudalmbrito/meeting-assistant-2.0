@@ -58,6 +58,12 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(verdict["status"], "suspect")
         self.assertIn("some_windows_looped", verdict["reasons"])
 
+    def test_one_looped_window_in_a_long_meeting_is_suspect(self):
+        windows = [CHINESE[i : i + 30] for i in range(0, 90, 15)] * 40 + [LOOP]
+        verdict = assess(result(windows))
+        self.assertLess(verdict["looped_character_share"], 0.15)
+        self.assertEqual(verdict["status"], "suspect")
+
     def test_cjk_and_latin_tokens_do_not_merge(self):
         self.assertEqual(units("GPU64上面 hello_world"), ["gpu64", "上", "面", "hello", "world"])
 
