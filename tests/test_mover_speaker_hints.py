@@ -519,3 +519,89 @@ class ThanksTest(unittest.TestCase):
         result = speaker_suggestions(turns)
         self.assertEqual(result["suggestions"], {})
         self.assertEqual(result["conflicts"][0]["type"], "nome")
+
+
+def greeting_case(call, reply, *, gap=3, middle=()):
+    """s1 ends with call; optional turns in the middle; s2 replies gap seconds later."""
+    turns = [turn(1, "s1", call, 10, end=20), *middle]
+    turns.append(turn(9, "s2", reply, 20 + gap, end=40 + gap))
+    return turns
+
+
+PODCAST = [
+    turn(1, "speaker_001", "na América Latina, Daniel Furlan, fazendo shows no BSB Punk Fest, dia 21.", 105, end=113),
+    turn(2, "speaker_001", "o nosso merchandising. Agora sim, eu vou finalmente dar o meu Boa Tarde, Professor Serginho da Pereira Nunes, para mais", 121, end=131),
+    turn(3, "speaker_001", "um incrível programa.", 131, end=132),
+    turn(4, None, "Serginho da Pereira Nunes Professor", 133, state="unassigned", uncertain=True, end=135),
+    turn(5, "speaker_002", "Boa Tarde, craque Daniel, Boa Tarde, amigo de casa, e eu vou responder a sua pergunta, sobre seleção brasileira.", 135, end=142),
+]
+
+
+class GreetingExchangeTest(unittest.TestCase):
+    def test_podcast_exchange_across_an_unattributed_turn(self):
+        result = speaker_suggestions(PODCAST)
+        self.assertEqual(only(result, "speaker_002"),
+                         [("Serginho da Pereira Nunes", None, "cumprimento", "media")])
+        self.assertEqual(only(result, "speaker_001"), [("Daniel", None, "cumprimento", "media")])
+        self.assertIn("Boa Tarde, Professor Serginho da Pereira Nunes",
+                      result["suggestions"]["speaker_002"][0]["quote"])
+        self.assertIn("Boa Tarde, craque Daniel", result["suggestions"]["speaker_001"][0]["quote"])
+        self.assertEqual(result["conflicts"], [])
+
+    def test_english_exchange(self):
+        result = speaker_suggestions(greeting_case("Okay, we are recording now. Hi John.", "Hello Mary, thanks for having me."))
+        self.assertEqual(only(result, "s2"), [("John", None, "cumprimento", "media")])
+        self.assertEqual(only(result, "s1"), [("Mary", None, "cumprimento", "media")])
+
+    def test_greeting_without_a_crossed_reply_names_nobody(self):
+        for call, reply in (
+            ("Boa tarde, Renata.", "Obrigada pelo convite, vamos começar."),
+            ("Boa tarde, Renata.", "Boa tarde a todos, obrigada pelo convite."),
+            ("Boa tarde, Renata.", "Boa tarde, amigo de casa, obrigada pelo convite."),
+            ("Vamos começar o programa.", "Boa tarde, Daniel, obrigada pelo convite."),
+        ):
+            with self.subTest(call=call, reply=reply):
+                self.assertEqual(speaker_suggestions(greeting_case(call, reply))["suggestions"], {})
+
+    def test_reliable_third_speaker_in_the_middle_cancels(self):
+        middle = [turn(5, "s3", "Só um aviso rápido antes.", 21, end=22)]
+        turns = greeting_case("Boa tarde, Renata.", "Boa tarde, Daniel.", middle=middle)
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_reply_too_late(self):
+        turns = greeting_case("Boa tarde, Renata.", "Boa tarde, Daniel.", gap=60)
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_greeting_in_the_middle_of_the_speech_names_nobody(self):
+        turns = greeting_case("Boa tarde, Renata. " + LONG, "Boa tarde, Daniel.")
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_reply_greeting_late_in_the_speech_names_nobody(self):
+        turns = greeting_case("Boa tarde, Renata.", LONG + " Boa tarde, Daniel.")
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_name_outside_a_greeting_is_no_cue(self):
+        call = "na América Latina, Daniel Furlan, fazendo shows no BSB Punk Fest."
+        turns = greeting_case(call, "Boa tarde, Sérgio, tudo bem?")
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_same_name_both_ways_names_nobody(self):
+        turns = greeting_case("Bom dia, Renata.", "Bom dia, Renata Souza.")
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_two_people_in_the_reply_name_nobody(self):
+        turns = greeting_case("Boa tarde, Renata.", "Boa tarde, Daniel, boa tarde, Pedro.")
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def test_other_cue_with_a_different_name_wins_with_a_conflict(self):
+        turns = greeting_case("Boa tarde, Renata.", "Boa tarde, Daniel. Eu sou o Pedro, e hoje falo de futebol.")
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Pedro", None, "autoapresentacao", "alta")])
+        self.assertEqual(only(result, "s1"), [("Daniel", None, "cumprimento", "media")])
+        self.assertEqual(result["conflicts"], [{"type": "cumprimento", "value": "Pedro / Renata", "speakers": ["s2"]}])
+
+    def test_other_cue_with_the_same_name_keeps_its_confidence(self):
+        turns = greeting_case("Boa tarde, Renata.", "Boa tarde, Daniel. Meu nome é Renata Souza, sou relatora.")
+        result = speaker_suggestions(turns)
+        self.assertEqual(only(result, "s2"), [("Renata Souza", "Relatora", "autoapresentacao", "alta")])
+        self.assertEqual(result["conflicts"], [])

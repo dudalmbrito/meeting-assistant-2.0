@@ -10,8 +10,13 @@ confidence; one cue alone gives medium; a handover and a thanks with
 different names give nothing and a conflict. A title before the name
 ("Dr.", "deputada") is not part of the suggested name. Being addressed by a
 role ("como designer, você vai...") or greeted ("Boa tarde, Renata") never
-names the speaker, because that is attribution by proximity. A suggestion is
-never applied on its own: the user confirms it.
+names the speaker by itself, because that is attribution by proximity. Only a
+crossed greeting exchange counts: speaker A closes their speech greeting X
+and the next reliable speaker B, within HANDOVER_SECONDS, opens greeting Y
+("...meu Boa Tarde, Professor Serginho." / "Boa Tarde, craque Daniel"). Then
+B may be X and A may be Y, both with medium confidence, and a name from
+another cue that disagrees drops the greeting and gives a conflict. A
+suggestion is never applied on its own: the user confirms it.
 
 Some transcripts come out all lowercase. Only in such a meeting a lowercase
 word after a strong cue ("my name is", "i'm") can be a name, outside a long
@@ -197,6 +202,26 @@ THANKS = re.compile(
     r"(?:(?:muito\s+)?obrigad[oa],?|eu (?:é )?que agradeço,?)\s+",
     re.IGNORECASE,
 )
+
+
+# Greetings that may carry a name: "Boa tarde, Professor Serginho", "Hi John".
+GREETING = re.compile(
+    r"(?<![\w'’])(?:boa tarde|bom dia|boa noite|olá|oi|e aí|good morning|good afternoon"
+    r"|good evening|hi|hello|welcome)(?![\w'’])[ \t]*,?[ \t]*",
+    re.IGNORECASE,
+)
+# Epithets between the greeting and the name; never part of the name.
+EPITHETS = re.compile(
+    r"(?:(?i:meu|minha|querid[oa]|car[oa]|amig[oa]|craque|professora?|dr\.?|dra\.?"
+    r"|doutora?|sra?\.?|seu|dona)\s+)*"
+)
+# Capitalized words after a greeting that greet a group, not a person.
+GREETED_GROUPS = {
+    "brasil", "galera", "turma", "time", "todos", "todas", "everyone", "everybody",
+    "folks", "ouvinte", "ouvintes", "amigos", "amigas", "back",
+}
+# The greeting that closes A's speech and the one that opens B's.
+GREETING_OPENING = 150
 
 
 # Lowercase transcripts: common English and Portuguese words that follow
@@ -779,6 +804,97 @@ def thanks(all_blocks, index):
     return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue.start(), end)
 
 
+def greeted(text, *, before=None):
+    """[(name, greeting start, name end)] for greetings to one person in text,
+    starting before the position given."""
+    found = []
+    for cue in GREETING.finditer(text):
+        if before is not None and cue.start() >= before:
+            break
+        start = EPITHETS.match(text, cue.end()).end()
+        name, end = person(text, start)
+        if name and folded(name)[0] not in GREETED_GROUPS:
+            found.append((name, cue.start(), end))
+    return found
+
+
+def one_person(found):
+    """The single person greeted in found, or None for nobody or two people."""
+    if not found:
+        return None
+    first = found[0]
+    if any(not same_person(first[0], other[0]) for other in found[1:]):
+        return None
+    return max(found, key=lambda item: len(item[0]))
+
+
+def greetings(all_blocks, index):
+    """[(speaker, suggestion), ...] from a crossed greeting exchange.
+
+    The previous speaker A closes their speech greeting X, and this eligible
+    block of B opens greeting Y: B may be X and A may be Y."""
+    block = all_blocks[index]
+    win = window(all_blocks, index)
+    begins = block["start_seconds"]
+    if (
+        not win
+        or win["end_seconds"] is None
+        or begins is None
+        or not 0 <= begins - win["end_seconds"] <= HANDOVER_SECONDS
+    ):
+        return []
+    reply = one_person(greeted(block["text"], before=GREETING_OPENING))
+    if not reply:
+        return []
+    name_y, start_y, end_y = reply
+    name_start = block["text"].rindex(name_y, start_y, end_y)
+    if on_edge(block, name_start, name_start + len(name_y)):
+        return []
+    text = win["text"]
+    calls = [
+        (name, start, end)
+        for name, start, end in greeted(text)
+        if closes_speech(text, end)
+    ]
+    call = one_person(calls)
+    if not call:
+        return []
+    name_x, start_x, end_x = call
+    name_start = text.rindex(name_x, start_x, end_x)
+    if not trusted(win, name_start, name_start + len(name_x)):
+        return []
+    if same_person(name_x, name_y):
+        return []
+    own = {"text": block["text"], "parts": [(block, 0)]}
+    items = [
+        (block["speaker_id"], window_suggestion(name_x, "cumprimento", win, start_x, end_x)),
+        (win["caller"], window_suggestion(name_y, "cumprimento", own, start_y, end_y)),
+    ]
+    return [(speaker, item) for speaker, item in items if item]
+
+
+def greeting_names(items, others):
+    """Greeting suggestions of one speaker against their other names.
+
+    Returns (kept, clash). A name another cue already gives wins; a different
+    one drops the greeting and comes back as a conflict, as do two greetings
+    with different names."""
+    if not items:
+        return [], None
+    names = [item["name"] for item in others if item["name"]]
+    for item in items:
+        names_off = [n for n in names if not same_person(n, item["name"])]
+        if names_off:
+            return [], " / ".join(sorted({max(names_off, key=len), item["name"]}))
+    if names:
+        return [], None
+    first = items[0]
+    off = [i["name"] for i in items if not same_person(i["name"], first["name"])]
+    if off:
+        return [], " / ".join(sorted({first["name"], *off}))
+    return [max(items, key=lambda item: len(item["name"]))], None
+
+
 def floor_names(items):
     """Combine handover and thanks suggestions of one speaker.
 
@@ -840,7 +956,7 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor = {}, {}
+    found, floor, greeting = {}, {}, {}
     for index, block in enumerate(all_blocks):
         if not block["eligible"]:
             continue
@@ -851,12 +967,19 @@ def speaker_suggestions(turns):
         thanked, item = thanks(all_blocks, index)
         if item:
             floor.setdefault(thanked, []).append(item)
+        for speaker, item in greetings(all_blocks, index):
+            greeting.setdefault(speaker, []).append(item)
     conflicts = []
     for speaker, items in floor.items():
         kept, clash = floor_names(items)
         found.setdefault(speaker, []).extend(kept)
         if clash:
             conflicts.append({"type": "passagem", "value": clash, "speakers": [speaker]})
+    for speaker, items in greeting.items():
+        kept, clash = greeting_names(items, found.get(speaker, []))
+        found.setdefault(speaker, []).extend(kept)
+        if clash:
+            conflicts.append({"type": "cumprimento", "value": clash, "speakers": [speaker]})
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
     for field, kind in (("name", "nome"), ("role", "papel")):
