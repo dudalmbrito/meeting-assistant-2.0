@@ -1163,7 +1163,7 @@ function renderReview(m) {
    const card=document.createElement("article");card.className="participant-card";
    const name=personName(id,m);const avatarBox=document.createElement("div");avatarBox.innerHTML=personAvatar(id,name);
    const description=document.createElement("div");description.innerHTML='<strong>'+esc(name)+'</strong><small>'+esc(m.speaker_names[id]?"Identificação confirmada pelo usuário":"Sem nome identificado")+'</small>';
-   const input=document.createElement("input");input.dataset.speaker=id;input.value=m.speaker_names[id]||"";input.placeholder="Speaker "+(index+1);input.maxLength=100;input.disabled=!editable;
+   const input=document.createElement("input");input.dataset.speaker=id;input.value=m.speaker_names[id]||"";input.placeholder=personName(id,m);input.maxLength=100;input.disabled=!editable;
    const label=document.createElement("label");label.textContent="Nome de exibição";label.append(input);
    const button=document.createElement("button");button.type="button";button.className="btn sm";button.textContent="▶ Ouvir trecho";
    const sample=rows.find(t=>t.speaker_id===id&&t.speaker_state==="assigned"&&Number.isFinite(t.start_seconds)&&Number.isFinite(t.end_seconds));

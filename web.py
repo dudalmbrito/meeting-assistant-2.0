@@ -288,6 +288,32 @@ def timestamps_complete(source):
     )
 
 
+def imported_turns(rows):
+    """One turn per run of a pasted transcript's rows with the same speaker."""
+    turns = []
+    for row in rows:
+        speaker = row.get("speaker_id")
+        if turns and turns[-1]["speaker_id"] == speaker and speaker:
+            turns[-1]["text"] += " " + row["text"]
+            turns[-1]["source_segment_ids"].append(row["segment_id"])
+            continue
+        turns.append(
+            {
+                "segment_id": row["segment_id"],
+                "source_segment_ids": [row["segment_id"]],
+                "text": row["text"],
+                "speaker_id": speaker,
+                "speaker_state": row.get("speaker_state") or "unassigned",
+                "start_seconds": None,
+                "end_seconds": None,
+                # A pasted text has no detected language; "?" keeps the
+                # transcript line format the page parses.
+                "language_code": row.get("language_code") or "?",
+            }
+        )
+    return turns
+
+
 class Runner:
     def __init__(self, cfg, bus):
         self.cfg = cfg
@@ -946,17 +972,16 @@ class Runner:
         edits = files.edits()
         saved = read_json(files.file("transcript.json"), {})
         rows = saved.get("segments", [])
-        # A pasted .txt keeps its speakers in imported-rows.json. Its lines
-        # still come from transcricao.txt, so only the speaker list uses them.
+        # A pasted .txt keeps its speakers in imported-rows.json. Its turns are
+        # built from those rows, so each cited excerpt has a line to point at.
         speaker_rows = rows or files.rows()
         labels = participant_labels(speaker_rows, edits["names"])
-        turns = (
-            turn_groups(
+        if rows:
+            turns = turn_groups(
                 saved.get("display_turns", rows), merge="display_turns" not in saved
             )
-            if rows
-            else []
-        )
+        else:
+            turns = imported_turns(speaker_rows)
         lines = (
             turn_lines(turns, labels, merge=False)
             if turns

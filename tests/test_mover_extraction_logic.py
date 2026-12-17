@@ -15,8 +15,8 @@ from mover_release_minutes import (
     generate,
 )
 from test_mover_release_minutes import ScriptedServer, evidence
-from mover_product import participant_labels
-from web import assembly_complete, timestamps_complete
+from mover_product import participant_labels, turn_lines
+from web import assembly_complete, imported_turns, timestamps_complete
 
 SENTENCE = "A comissão discutiu os dados de acidentes nas rodovias federais. "
 HEARING = [
@@ -123,6 +123,26 @@ class AssemblyTests(unittest.TestCase):
         failed = {"text_assembly_complete": False, "execution_status": "partial"}
         self.assertFalse(assembly_complete(failed, self.rows(["suspected_repetition"])))
         self.assertTrue(assembly_complete({"text_assembly_complete": True}, []))
+
+
+class ImportedTurnTests(unittest.TestCase):
+    def test_one_turn_per_speaker_run_covers_every_row(self):
+        lines = [
+            "O SR. PRESIDENTE(Orlando Silva. PCdoB - SP) - Boa tarde. " + SENTENCE * 20,
+            "O SR. PRESIDENTE(Orlando Silva. PCdoB - SP) - Passo a palavra.",
+            "A SRA. RENATA ROTHJE RUIZ- Obrigada.",
+        ]
+        rows = mover_mvp.import_rows(lines)
+        turns = imported_turns(rows)
+        self.assertEqual(
+            [turn["speaker_id"] for turn in turns],
+            ["Presidente (Orlando Silva)", "Renata Rothje Ruiz"],
+        )
+        self.assertEqual(
+            [i for turn in turns for i in turn["source_segment_ids"]],
+            [row["segment_id"] for row in rows],
+        )
+        self.assertEqual(len(turn_lines(turns, merge=False)), 2)
 
 
 class TimestampTests(unittest.TestCase):
