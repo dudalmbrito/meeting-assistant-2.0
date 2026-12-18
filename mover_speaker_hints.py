@@ -66,6 +66,25 @@ BLOCKED = {
         "As", "Um", "Uma", "Dr", "Dra", "Sr", "Sra", "Doutor", "Doutora",
         "Deputado", "Deputada", "Professor", "Professora", "Mr", "Mrs", "Ms",
         "Sir", "Madam", "Chair", "Chairman", "Chairwoman", "Excelência",
+        # Titles and offices used for people in the Câmara's hearings
+        # ("Obrigado, Presidente.", "Muito obrigado, Exmo. Sr. Deputado X",
+        # "eu sou Reitora", "Vice-Prefeito Rufino"): never a name.
+        "Presidente", "Presidenta", "Ministro", "Ministra", "Vereador", "Vereadora",
+        "Senador", "Senadora", "Relator", "Relatora", "Líder", "Parlamentar",
+        "Parlamentares", "Deputados", "Deputadas", "Chefe", "Vice", "Reitor", "Reitora",
+        "Exmo", "Exma", "Excelentíssimo", "Excelentíssima", "Prof", "Profa", "Prefeito",
+        "Prefeita", "Governador", "Governadora", "Secretário", "Secretária",
+        "Coordenador", "Coordenadora", "Diretor", "Diretora", "Conselheiro",
+        "Conselheira", "Delegado", "Delegada", "Coronel", "Tenente", "Capitão", "Major",
+        "General", "Pastor", "Pastora", "Padre", "Frei", "Irmã", "Desembargador",
+        "Desembargadora", "Juiz", "Juíza", "Promotor", "Promotora", "Procurador",
+        "Procuradora", "Defensor", "Defensora", "Embaixador", "Embaixadora", "Federal",
+        "Estadual", "Colegas", "Companheiro", "Companheira",
+        # Requests of the chair before "por favor": "Conclua, por favor."
+        "Conclua", "Descreva", "Continue", "Prossiga", "Aguarde", "Fale", "Explique",
+        "Responda", "Termine", "Finalize", "Complete", "Repita", "Estou", "Estamos",
+        # Words of an office that follow its title: "Secretário Executivo".
+        "Executivo", "Executiva", "Adjunto", "Adjunta", "Geral", "Especial",
     )
 }
 PARTICLES = {"da", "das", "de", "do", "dos", "e", "van", "von", "del"}
@@ -177,10 +196,16 @@ ROLE_AT_START = re.compile(r"\s*" + ARTICLE + ROLE, re.IGNORECASE)
 
 # Titles before a name; never part of the suggested name.
 TITLE = (
-    r"(?:(?i:dra?|sra?|profa?|mrs?|ms)\.?|(?i:doutora?|senhora?|dona|deputad[oa]|professora?"
-    r"|vereadora?|senadora?|ministr[oa]|presidente))"
+    r"(?:(?i:dra?|sra?|profa?|mrs?|ms|exm[oa])\.?|(?i:doutora?|senhora?|dona"
+    r"|deputad[oa](?:\s+(?:federal|estadual|distrital))?|professora?"
+    r"|vereadora?|senadora?|ministr[oa]|presidente|presidenta|excelentíssim[oa]"
+    r"|vice-[a-zà-ÿ]+|prefeit[oa]|governadora?|secretári[oa]|relatora?|líder|delegad[oa]"
+    r"|coronel|tenente(?:-coronel)?|general|capitão|major|pastora?|padre|frei|irmã"
+    r"|conselheir[oa]|desembargadora?|juíza?|juiz|promotora?|procuradora?"
+    r"|defensora?(?:\s+pública)?|embaixadora?|reitora?)(?![\w'’-]))"
 )
-TITLES = re.compile(r"(?:" + TITLE + r"\s+)*")
+# Titles before a name, also with a comma: "Presidente, Deputado Rodrigo".
+TITLES = re.compile(r"(?:" + TITLE + r",?\s+)*")
 TITLED_NAME = re.compile(r"(?<![\w'’])" + TITLE + r"\s+[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ]")
 PASS_CUE = re.compile(
     r"(?<![\w'’])(?:passo|passa|passamos|concedo|concedemos|vou passar|vou conceder|passarei"
@@ -211,6 +236,20 @@ ADDRESS_OPENING = 150
 # Perpétua", "Alice Portugal ou desculpa Perpétua Almeida". No suggestion.
 SELF_CORRECTION = re.compile(
     r"\s*[,.]?\s*(?i:ou|desculp\w*|perdão|aliás|quer dizer|digo|ou melhor)(?![\w'’])"
+)
+# The called person is absent or swapped: "Deputado X? (Pausa.) Não está.",
+# "o Deputado X não se encontra", "permutou com o Deputado X". In the
+# Câmara hearings only 9% of such names spoke next. No suggestion.
+ABSENT_AFTER = re.compile(
+    r"[^.!?]{0,40}?[.!?]?\s*(?:\((?i:pausa|ausente)\.?\)"
+    r"|(?:(?i:que|infelizmente|ainda|ele|ela)\s+)?(?i:não\s+(?:está|se encontra|esteve)"
+    r"(?:\s+(?:presente|aqui|conectad[oa]|on-?line|na sala|no plenário))?\s*(?:[.!,;]|$)"
+    r"|não\s+(?:pôde|pode vir|compareceu|conseguiu (?:vir|chegar|se conectar)|chegou)"
+    r"|está\s+ausente|ausente|se ausentou|teve que sair|precisou sair"
+    r"|(?:que\s+)?(?:permutou|trocou|cedeu)\s+(?:a\s+(?:sua\s+)?(?:vez|inscrição)\s+)?com))"
+)
+SWAP_BEFORE = re.compile(
+    r"(?i:permut\w*|troc\w+|invert\w+)\s+(?:[^.!?]{0,30}?\s+)?(?i:com)\s+(?:\S+\s+){0,3}$"
 )
 # Origins said after the name in a call: "Maria do Rosário do Rio Grande do
 # Sul". A state name, or the start of one, after a particle is cut off when
@@ -250,6 +289,10 @@ HANDOVER_AFTER = re.compile(
     r"\s*,\s*(?:a palavra é sua|a palavra (?:está|fica) (?:contigo|com você|com (?:o senhor|a senhora))"
     r"|pode falar|por favor|go ahead|your turn"
     r"|(?:v\.\s?exa\.|vossa excelência|o senhor|a senhora|você)\s+tem a palavra"
+    # Câmara hearings: 30 of 31 named "X, V.Exa. dispõe de N minutos" were
+    # answered by X (survey of PublicHearingBR hearings).
+    r"|(?:v\.\s?exa\.|vossa excelência|o senhor|a senhora|você)\s+(?:dispõe|disporá|tem|terá)"
+    r"\s+(?:de\s+)?(?:até\s+)?\S+\s+minutos"
     r"|(?:would you like|do you want) to (?:start|begin|go first))(?![\w'’])",
     re.IGNORECASE,
 )
@@ -551,6 +594,19 @@ def lowercase_name(word):
     return word[0].upper() + word[1:]
 
 
+# "Vice-Presidente", "Tenente-Coronel" split by the word pattern, and verbs
+# with a pronoun ("Diga-nos", "Explique-me"): never names.
+CLITIC = re.compile(r"-(?:me|te|se|nos|vos|lhe|lhes|o|a|os|as|lo|la|los|las)$", re.IGNORECASE)
+
+
+def blocked(word):
+    return (
+        word.casefold() in BLOCKED
+        or word.rstrip("-").casefold() in BLOCKED
+        or bool(CLITIC.search(word))
+    )
+
+
 def proper_name(text, start, *, leading_blocked_ok=False, capitals=None):
     """Up to three words (particles count) at text[start:], or None.
 
@@ -573,15 +629,15 @@ def proper_name(text, start, *, leading_blocked_ok=False, capitals=None):
         if gap.group().strip():
             words.append(gap.group().strip())
         position += gap.end()
-    while words and leading_blocked_ok and words[0].casefold() in BLOCKED:
+    while words and leading_blocked_ok and blocked(words[0]):
         words.pop(0)
     while words and words[-1].casefold() in PARTICLES:
         words.pop()
-    if not words or words[0].casefold() in BLOCKED:
+    if not words or blocked(words[0]):
         return None, start
     kept = []
     for word in words:
-        if word.casefold() in BLOCKED:
+        if blocked(word):
             break
         kept.append(word)
     while kept and kept[-1].casefold() in PARTICLES:
@@ -817,7 +873,59 @@ def same_person(a, b):
     return bool(short) and long[: len(short)] == short
 
 
-def window(all_blocks, index):
+# Between a call and the speech it calls there may be short replies of
+# other speakers ("Pois não, presidenta.", "Boa tarde, deputado.", "Estou
+# aqui."), often a piece of the called person that the diarizer gave to
+# someone else. For a substantive speech (SUBSTANTIVE_WORDS words, or more
+# than SHORT_REPLY_WORDS and SUBSTANTIVE_SECONDS long) they are skipped, and
+# the short reply itself gets nothing.
+SHORT_REPLY_WORDS = 6
+SUBSTANTIVE_WORDS = 8
+SUBSTANTIVE_SECONDS = 3
+
+
+def word_count(text):
+    return len(WORD.findall(text or ""))
+
+
+def short_reply(block):
+    return word_count(block["text"]) <= SHORT_REPLY_WORDS
+
+
+def substantive(block):
+    words = word_count(block["text"])
+    if words >= SUBSTANTIVE_WORDS:
+        return True
+    begins, ends = block["start_seconds"], block["end_seconds"]
+    return (
+        words > SHORT_REPLY_WORDS
+        and begins is not None
+        and ends is not None
+        and ends - begins >= SUBSTANTIVE_SECONDS
+    )
+
+
+# A name in the short block ("inscrito deputado Ildo Rocha", "Estou aqui,
+# Vanessa") makes it part of a call, never a reply to skip.
+NAMED_IN_REPLY = re.compile(r"(?<=[^\s.!?…])\s+[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ]")
+
+
+def acknowledgement(block):
+    """A short reply with no call and no name in it.
+
+    The caller's own short blocks ("Deputado Rogério,") may be skipped while
+    looking for the caller; window() then keeps them in the speech."""
+    text = block["text"]
+    return (
+        short_reply(block)
+        and not TITLED_NAME.search(text)
+        and not NAMED_IN_REPLY.search(text)
+        and not handover_names(text)
+        and not call_verb_names(text)
+    )
+
+
+def window(all_blocks, index, skip_short=False):
     """The speech of the caller before all_blocks[index], or None.
 
     all_blocks[index] must be an eligible block. Going back, unreliable blocks
@@ -826,16 +934,38 @@ def window(all_blocks, index):
     eligible or not, and unreliable ones of nobody or of this speaker (a short
     "Olá" before the caller's "Boa tarde"), up to another speaker. The
     window ends with the caller's last eligible block. An unreliable block of
-    a third speaker after it gives None."""
+    a third speaker after it gives None.
+
+    With skip_short and a substantive block at index, short replies of other
+    speakers (eligible or not, without a call of their own) are skipped too;
+    "replies" lists the skipped ones that are not the caller's, and the
+    caller's own short blocks among them ("Deputado Rogério,") end the window."""
     target = all_blocks[index]["speaker_id"]
-    position = index - 1
-    while position >= 0 and not all_blocks[position]["eligible"]:
-        if all_blocks[position]["speaker_id"] not in (None, target):
+    skip = skip_short and substantive(all_blocks[index])
+    position, skipped = index - 1, []
+    while position >= 0:
+        block = all_blocks[position]
+        if not block["eligible"] and block["speaker_id"] in (None, target):
+            position -= 1
+            continue
+        if skip and block["speaker_id"] != target and (not block["eligible"] or short_reply(block)):
+            skipped.append(position)
+            position -= 1
+            continue
+        if not block["eligible"]:
             return None
-        position -= 1
+        break
     if position < 0 or all_blocks[position]["speaker_id"] == target:
-        return None
+        return window(all_blocks, index) if skipped else None
     caller, last = all_blocks[position]["speaker_id"], position
+    replies = [i for i in skipped if all_blocks[i]["speaker_id"] != caller]
+    own = [i for i in skipped if all_blocks[i]["speaker_id"] == caller]
+    # Only plain acknowledgements of others are skipped; a block of another
+    # speaker that is long, or has a name or a call in it, keeps the old window.
+    if any(not acknowledgement(all_blocks[i]) for i in replies):
+        return window(all_blocks, index)
+    if own:
+        last = max(own)
     first = position
     while first > 0:
         previous = all_blocks[first - 1]
@@ -856,6 +986,7 @@ def window(all_blocks, index):
         "text": " ".join(block["text"] for block, _ in parts),
         "end_seconds": max(ends) if ends else all_blocks[last]["start_seconds"],
         "first": first,
+        "replies": replies or [],
     }
 
 
@@ -941,13 +1072,17 @@ def call_verb_names(text):
 
 
 def single_calls(text, found):
-    """Calls of one person only, without a self-correction after the name."""
+    """Calls of one person only, without a self-correction after the name
+    and without the person being absent or swapped."""
     kept = []
     for name, start, end in found:
         second = SECOND_NAME.match(text, end)
         if second and person(text, second.end())[0]:
             continue
-        if SELF_CORRECTION.match(text, end):
+        if SELF_CORRECTION.match(text, end) or ABSENT_AFTER.match(text, end):
+            continue
+        name_start = text.rfind(name, start, end)
+        if SWAP_BEFORE.search(text[max(0, name_start - 60) : max(0, name_start)]):
             continue
         kept.append((name, start, end))
     return kept
@@ -992,10 +1127,65 @@ def window_suggestion(name, kind, win, start, end):
     }
 
 
+# Sentence ends, not the dot of "Sr." or "Dra.".
+SENTENCE_END = re.compile(
+    r"(?<!\bSr\.)(?<!\bSra\.)(?<!\bDr\.)(?<!\bDra\.)(?<!\bProf\.)(?<!\bProfa\.)"
+    r"(?<!\bExmo\.)(?<!\bExma\.)(?<!\bExa\.)(?<!\bSrs\.)(?<=[.!?…;])\s+"
+)
+
+
+STAND_IN = re.compile(
+    r"(?i:substitu(?:í|i)\w*|no lugar d[eoa]|em nome d[oa] deputad[oa]|representando o deputado"
+    r"|representando a deputada|permutei|permutou)"
+)
+
+
+def renewed(win, name, end):
+    """True when the caller ends with a short vocative of the same person
+    after the call ("Chamo o deputado Rogério Correia. [...] Deputado
+    Rogério,"): the call is renewed at the end of the speech."""
+    text = win["text"]
+    tail = text[end:].rstrip()
+    if not tail:
+        return False
+    piece = SENTENCE_END.split(tail)[-1]
+    piece_start = len(text[: end + len(tail)]) - len(piece)
+    core = piece.rstrip(" ,.!?…;:")
+    if not core or word_count(core) > 4:
+        return False
+    found, found_end = person(core, 0)
+    if not found or found_end != len(core) or not same_person(found, name.split()[0]):
+        return False
+    return any(
+        block["speaker_id"] == win["caller"] and offset <= piece_start < offset + len(block["text"]) + 1
+        for block, offset in win["parts"]
+    )
+
+
+def passed_on(all_blocks, index):
+    """True when this block is a short acknowledgement ("Pois não,
+    presidenta.") and a substantive speech of another speaker starts within
+    HANDOVER_SECONDS after it: a short reply is never the one called."""
+    block = all_blocks[index]
+    if not acknowledgement(block) or block["end_seconds"] is None:
+        return False
+    for other in all_blocks[index + 1 : index + 8]:
+        if other["start_seconds"] is not None and (
+            other["start_seconds"] - block["end_seconds"] > HANDOVER_SECONDS
+        ):
+            return False
+        if other["eligible"] and other["speaker_id"] != block["speaker_id"] and substantive(other):
+            return True
+    return False
+
+
 def handovers(all_blocks, index):
     """Names the previous speaker gave this eligible block's speaker."""
-    win = window(all_blocks, index)
-    begins = all_blocks[index]["start_seconds"]
+    if passed_on(all_blocks, index):
+        return []
+    win = window(all_blocks, index, skip_short=True)
+    block = all_blocks[index]
+    begins = block["start_seconds"]
     if (
         not win
         or win["end_seconds"] is None
@@ -1003,10 +1193,19 @@ def handovers(all_blocks, index):
         or not 0 <= begins - win["end_seconds"] <= HANDOVER_SECONDS
     ):
         return []
+    # "O Deputado Guilherme pediu para substituí-lo": someone else speaks
+    # in the called person's place.
+    if STAND_IN.search(block["text"][:ADDRESS_OPENING]):
+        return []
+    addressed = bool(ADDRESS.search(block["text"][:ADDRESS_OPENING]))
+    # Past a short reply of someone else, the speech must open addressing
+    # the chair or the room ("Presidenta, eu quero tratar...").
+    if win["replies"] and not addressed:
+        return []
     text, items = win["text"], []
     chinese = mostly_cjk(text)
     calls = handover_names(text) + (zh_handover_names(text) if chinese else [])
-    if ADDRESS.search(all_blocks[index]["text"][:ADDRESS_OPENING]):
+    if addressed:
         calls += call_verb_names(text)
     for name, start, end in calls:
         name_start = text.rindex(name, start, end)
@@ -1014,10 +1213,19 @@ def handovers(all_blocks, index):
             continue
         if chinese and len(text[end:].strip()) > ZH_TAIL:
             continue
-        if not closes_speech(text, max(end, name_start + len(name))):
+        name_end = max(end, name_start + len(name))
+        if not closes_speech(text, name_end) and not renewed(win, name, name_end):
             continue
-        items.append(window_suggestion(without_origin(name), "passagem", win, start, end))
+        item = window_suggestion(without_origin(name), "passagem", win, start, end)
+        if item and win["replies"]:
+            item["skipped_reply_speakers"] = sorted(
+                {all_blocks[i]["speaker_id"] for i in win["replies"]}
+            )
+        items.append(item)
     return [item for item in items if item]
+
+
+THANKS_ADDRESSEE_OPENING = 60
 
 
 def thanks(all_blocks, index):
@@ -1053,6 +1261,11 @@ def thanks(all_blocks, index):
         return None, None
     start = block["text"].rindex(name, 0, end)
     if on_edge(block, start, start + len(name)):
+        return None, None
+    # The previous speaker opened talking to that name ("Deputado Aureo,
+    # nós estamos..."): the thanks goes to the one asked, not to them.
+    opening = folded(re.sub(r"[^\w\s]", " ", previous["text"][:THANKS_ADDRESSEE_OPENING]))
+    if folded(name)[0] in opening:
         return None, None
     win = {"text": block["text"], "parts": [(block, 0)]}
     return previous["speaker_id"], window_suggestion(name, "agradecimento", win, cue_start, end)

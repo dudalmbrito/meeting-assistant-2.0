@@ -1335,3 +1335,168 @@ class NextPatchTest(unittest.TestCase):
                     turn(2, "s2", "Bom dia, Fabrício.", 4),
                 ])
                 self.assertNotIn("s2", result["suggestions"])
+
+
+def nobody(index, text, start, end=None):
+    return {
+        "segment_id": f"sv1-{index:04d}",
+        "speaker_id": None,
+        "speaker_state": "overlap_or_transition",
+        "attribution_uncertain": True,
+        "text": text,
+        "start_seconds": start,
+        "end_seconds": start + 1 if end is None else end,
+    }
+
+
+class ShortRepliesAndCamaraFormsTest(unittest.TestCase):
+    """Patch 0028: short replies between a call and the speech, and the forms
+    measured in 206 PublicHearingBR Câmara hearings."""
+
+    SPEECH = (
+        "Presidenta, eu quero tratar de três assuntos nesse momento importante da vida "
+        "do povo brasileiro. O primeiro deles é o Fundeb."
+    )
+
+    def names(self, result, speaker):
+        return [s["name"] for s in result["suggestions"].get(speaker, []) if s["name"]]
+
+    def rogerio(self, reply_uncertain=True, middle=None, speech=None, reply="Pois não, presidenta."):
+        turns = [
+            turn(1, "s2", "Família e também o número de beneficiados. Viva o povo brasileiro! Estamos juntos na luta.", 292, end=298.5),
+            turn(2, "s1", "Obrigada, deputado Reginaldo. Chamo agora o deputado Rogério Correia. Vossa Excelência tem "
+                          "três minutos. Eu quero lembrar os parlamentares que,", 298.9, end=306.2),
+            turn(3, "s1", "ainda que possam vir para o plenário...", 306.4, end=309.4, uncertain=True),
+            turn(4, "s1", "Deputado Rogério,", 310.2, end=311.3, uncertain=True),
+            nobody(5, "está...", 311.4, 312.2),
+            turn(6, "s2", reply, 312.2, end=313.5, uncertain=reply_uncertain),
+            nobody(7, "Boa tarde, deputado.", 314.0, 315.1),
+        ]
+        if middle:
+            turns.append(middle)
+        turns.append(turn(9, "s3", speech or self.SPEECH, 315.9, end=323.5))
+        return turns
+
+    def test_the_rogerio_correia_case(self):
+        result = speaker_suggestions(self.rogerio())
+        (item,) = result["suggestions"]["s3"]
+        self.assertEqual((item["name"], item["kind"], item["confidence"]), ("Rogério Correia", "passagem", "media"))
+        self.assertEqual(item["skipped_reply_speakers"], ["s2"])
+        self.assertEqual(self.names(result, "s2"), ["Reginaldo"])
+
+    def test_a_trusted_short_reply_is_skipped_and_gets_nothing(self):
+        result = speaker_suggestions(self.rogerio(reply_uncertain=False))
+        self.assertEqual(self.names(result, "s3"), ["Rogério Correia"])
+        self.assertNotIn("Rogério Correia", self.names(result, "s2"))
+
+    def test_a_substantive_uncertain_turn_of_a_third_speaker_still_cancels(self):
+        middle = turn(8, "s4", "Senhora presidenta, eu peço a palavra pela ordem para uma questão rápida.", 314.5,
+                      end=315.5, uncertain=True)
+        result = speaker_suggestions(self.rogerio(middle=middle))
+        self.assertNotIn("s3", result["suggestions"])
+
+    def test_a_short_reply_with_a_name_is_not_skipped(self):
+        result = speaker_suggestions(self.rogerio(reply="Obrigado, deputado Reginaldo.", reply_uncertain=False))
+        self.assertNotIn("Rogério Correia", self.names(result, "s3"))
+
+    def test_past_a_reply_the_speech_must_address_the_chair(self):
+        speech = "Eu quero tratar de três assuntos nesse momento importante da vida do povo brasileiro."
+        result = speaker_suggestions(self.rogerio(speech=speech))
+        self.assertNotIn("s3", result["suggestions"])
+
+    def test_someone_else_called_later_takes_the_floor(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Chamo agora o deputado Rogério Correia.", 0, end=3),
+            turn(2, "s2", "Pois não, presidenta.", 4, end=5),
+            turn(3, "s1", "O deputado Rogério não está. Chamo o deputado Paulo Teixeira.", 6, end=10),
+            turn(4, "s3", self.SPEECH, 11, end=20),
+        ])
+        self.assertEqual(self.names(result, "s3"), ["Paulo Teixeira"])
+        self.assertNotIn("Rogério Correia", self.names(result, "s2"))
+
+    def test_a_short_vocative_renews_a_call_far_from_the_end(self):
+        filler = "Eu quero lembrar aos parlamentares que o tempo é de três minutos e que o painel está aberto. " * 4
+        result = speaker_suggestions([
+            turn(1, "s1", "Chamo agora o deputado Rogério Correia. " + filler + "Deputado Rogério,", 0, end=30),
+            turn(2, "s2", self.SPEECH, 32, end=40),
+        ])
+        self.assertEqual(self.names(result, "s2"), ["Rogério Correia"])
+
+    def test_a_vocative_of_someone_else_does_not_renew(self):
+        filler = "Eu quero lembrar aos parlamentares que o tempo é de três minutos e que o painel está aberto. " * 4
+        for tail in ("Deputado Paulo,", "do Sr. Rogério."):
+            with self.subTest(tail=tail):
+                result = speaker_suggestions([
+                    turn(1, "s1", "Chamo agora o deputado Rogério Correia. " + filler + "Depois, a vez " + tail, 0, end=30),
+                    turn(2, "s2", self.SPEECH, 32, end=40),
+                ])
+                self.assertNotIn("s2", result["suggestions"])
+
+    def test_vexa_dispoe_de_minutos_closes_a_call(self):
+        for text in (
+            "Por favor, Deputada Bia Kicis, V.Exa. tem 3 minutos.",
+            "Deputada Bia Kicis, Vossa Excelência dispõe de três minutos.",
+        ):
+            with self.subTest(text=text):
+                result = speaker_suggestions([
+                    turn(1, "s1", text, 0),
+                    turn(2, "s2", "Obrigada, presidente. Quero tratar da pauta.", 4),
+                ])
+                self.assertEqual(self.names(result, "s2"), ["Bia Kicis"])
+
+    def test_absent_or_swapped_names_are_no_call(self):
+        for text in (
+            "Com a palavra o Deputado Guilherme Boulos. (Pausa.) Ausente.",
+            "Passo a palavra ao Deputado Guilherme Boulos, que não está presente.",
+            "Tem a palavra o Deputado Guilherme Boulos, que permutou com o Deputado Ivan.",
+        ):
+            with self.subTest(text=text):
+                result = speaker_suggestions([
+                    turn(1, "s1", text, 0),
+                    turn(2, "s2", "Presidente, boa tarde. Quero tratar da pauta.", 4),
+                ])
+                self.assertNotIn("Guilherme Boulos", self.names(result, "s2"))
+
+    def test_a_stand_in_gets_no_name(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Com a palavra o Deputado Josenildo.", 0),
+            turn(2, "s2", "O Deputado Guilherme pediu para substituí-lo na fala, Presidente.", 4),
+        ])
+        self.assertNotIn("s2", result["suggestions"])
+
+    def test_titles_and_offices_are_never_names(self):
+        for opening, name in (
+            ("Muito obrigado, Presidente.", None),
+            ("Obrigado, Ministro.", None),
+            ("Obrigada, Tenente-Coronel.", None),
+            ("Obrigado, Sr. Presidente, Deputado Romero.", "Romero"),
+            ("Muito obrigado, Exmo. Sr. Deputado Federal Aureo Ribeiro.", "Aureo Ribeiro"),
+            ("Muito obrigado, Vice-Prefeito Rufino.", "Rufino"),
+        ):
+            with self.subTest(opening=opening):
+                result = speaker_suggestions([
+                    turn(1, "s1", "Era isso o que eu tinha a dizer.", 0),
+                    turn(2, "s2", opening + " Vamos adiante.", 4),
+                ])
+                self.assertEqual(self.names(result, "s1"), [name] if name else [])
+
+    def test_offices_after_eu_sou_are_no_names(self):
+        for text in ("Eu sou Vice-Presidente da Comissão.", "Eu sou Reitora de universidade federal."):
+            with self.subTest(text=text):
+                self.assertEqual(self.names(speaker_suggestions([turn(1, "s1", text, 0)]), "s1"), [])
+
+    def test_thanks_to_the_one_the_previous_speaker_addressed(self):
+        result = speaker_suggestions([
+            turn(1, "s1", "Deputado Aureo, nós estamos regularizando todos os contratos.", 0),
+            turn(2, "s2", "Obrigada, Deputado Aureo. Tem a palavra o Deputado Evair.", 4),
+        ])
+        self.assertNotIn("s1", result["suggestions"])
+
+    def test_requests_before_por_favor_are_no_names(self):
+        for text in ("Conclua, por favor.", "Descreva, por favor, o caminho dos recursos.", "Diga-nos, por favor."):
+            with self.subTest(text=text):
+                result = speaker_suggestions([
+                    turn(1, "s1", text, 0),
+                    turn(2, "s2", "Presidente, boa tarde. Vou concluir agora.", 3),
+                ])
+                self.assertNotIn("s2", result["suggestions"])
