@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -6,10 +7,36 @@ import unittest
 from pathlib import Path
 
 from mover_minutes import batches, legacy_minutes, literal_fragments, minutes, validated
+import mover_mvp
 from mover_mvp import Cancelled, Supervisor, annotate, import_rows
 
 
 class IntegrationTests(unittest.TestCase):
+    def test_mover_root_comes_from_env_then_config_then_sibling(self):
+        original_target = mover_mvp.TARGET
+        original_env = os.environ.pop("MOVER_ROOT", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                app = Path(tmp) / "app"
+                app.mkdir()
+                mover_mvp.TARGET = app
+                self.assertEqual(
+                    mover_mvp.source_root(), (Path(tmp) / "MeetingAssistant").resolve()
+                )
+                (app / "config.json").write_text(
+                    json.dumps({"mover_root": "../mover"}), encoding="utf-8"
+                )
+                self.assertEqual(mover_mvp.source_root(), (Path(tmp) / "mover").resolve())
+                os.environ["MOVER_ROOT"] = str(Path(tmp) / "elsewhere")
+                self.assertEqual(
+                    mover_mvp.source_root(), (Path(tmp) / "elsewhere").resolve()
+                )
+        finally:
+            mover_mvp.TARGET = original_target
+            os.environ.pop("MOVER_ROOT", None)
+            if original_env is not None:
+                os.environ["MOVER_ROOT"] = original_env
+
     def test_alignment_abstains_on_overlap_transition_and_gap(self):
         unit = {"start_seconds": 1.0, "end_seconds": 2.0}
         a = {"speaker_id": "speaker-01", "start_s": 0.0, "end_s": 2.0}

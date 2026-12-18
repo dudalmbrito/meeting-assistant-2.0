@@ -9,10 +9,16 @@ e gera uma visão geral em uma segunda chamada.
 
 ## Executar no Windows
 
-~~~powershell
-Set-Location 'D:\MeetingAssistant-2.0'
+Coloque este repositório e o checkout MOVER (`MeetingAssistant`) lado a lado, em qualquer disco, e rode `run_web.bat`. Se o MOVER estiver em outro lugar, informe a pasta de uma destas formas (a primeira encontrada vale):
 
-$env:MOVER_ROOT = 'D:\MeetingAssistant'
+1. variável de ambiente `MOVER_ROOT`;
+2. chave `"mover_root"` no `config.json` (caminho absoluto ou relativo a esta pasta, por exemplo `"../MeetingAssistant"`);
+3. padrão: a pasta irmã `..\MeetingAssistant`.
+
+`run_web.bat` usa o Python de `%MOVER_ROOT%\.venv-diarization`; defina `MOVER_PYTHON` para apontar outro interpretador. Equivalente manual no PowerShell, a partir desta pasta, com a verificação de artefatos do release:
+
+~~~powershell
+$env:MOVER_ROOT = (Resolve-Path ..\MeetingAssistant).Path
 # Use the local, already verified receipt and installed microphone packages.
 $env:MOVER_MINUTES_PREFLIGHT = '<path-to-local-preflight-receipt>'
 $env:MOVER_MEETING_DIR = Join-Path $env:LOCALAPPDATA 'MOVER\meetings'
@@ -24,8 +30,8 @@ if ($LASTEXITCODE) { throw 'A verificação de artefatos falhou.' }
 & $py -B .\web.py
 ~~~
 
-Abra [127.0.0.1:8765](http://127.0.0.1:8765/). A verificação lê hashes dos
-artefatos locais e não carrega modelos. Nenhuma dependência é instalada.
+Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automaticamente. `config.json` controla a porta, diretório de saída, idioma da ata e parâmetros de captura. O launcher não instala pacotes. A verificação lê hashes dos
+artefatos locais e não carrega modelos.
 Para escolher um modelo menor, defina **qwen35-4b** explicitamente antes de
 iniciar. Para restaurar o fluxo antigo, escolha **legacy-qwen3-4b**. A seleção
 não muda automaticamente após falha de recurso ou verificação. Consulte o

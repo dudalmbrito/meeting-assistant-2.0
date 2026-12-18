@@ -36,9 +36,19 @@ class Cancelled(RuntimeError):
 
 
 def source_root():
-    return Path(
-        os.environ.get("MOVER_ROOT", TARGET.parent / "MeetingAssistant")
-    ).resolve()
+    """MOVER checkout: MOVER_ROOT, then config.json "mover_root", then ../MeetingAssistant.
+
+    A relative path in config.json is resolved from this folder, so the pair of
+    checkouts can live on any drive without editing code.
+    """
+    root = os.environ.get("MOVER_ROOT")
+    if not root:
+        try:
+            config = json.loads((TARGET / "config.json").read_bytes())
+        except (OSError, ValueError):
+            config = {}
+        root = config.get("mover_root") if isinstance(config, dict) else None
+    return (TARGET / (root or TARGET.parent / "MeetingAssistant")).resolve()
 
 
 @lru_cache(maxsize=128)
