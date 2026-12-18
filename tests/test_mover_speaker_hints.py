@@ -1302,6 +1302,46 @@ class NextPatchTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"], {})
 
+    def test_false_start_blocks_the_whole_sentence(self):
+        for text in (
+            "我是说来自公司的方案",
+            "我是说来自公司的方案。",
+            "我是说市场部的方明",
+            "我是说，我是王明的同事",
+            "我是觉得我叫什么不重要",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"], {})
+
+    def test_common_words_after_a_surname_are_not_names(self):
+        for text in (
+            "我是方案的负责人",
+            "我是方面的代表",
+            "我叫方法论",
+            "我是市场部的方案",
+            "我是高兴的",
+            "我是周末来的",
+            "谢谢方案。",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"], {})
+
+    def test_name_starts_right_after_the_cue(self):
+        for text in ("今天我是方明", "这个项目我叫王明", "他说我是李娜"):
+            with self.subTest(text=text):
+                self.assertEqual(speaker_suggestions([turn(1, "s1", text, 0)])["suggestions"], {})
+
+    def test_fang_names_still_found(self):
+        for text, name in (
+            ("我是方明", "方明"),
+            ("大家好，我是方晓雯。", "方晓雯"),
+            ("你好我叫方晓雯来自深圳", "方晓雯"),
+            ("我是市场部的方明，打扰一下。", "方明"),
+            ("好的 大家好我叫方晓雯来自深圳", "方晓雯"),     # parts joined by a space
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.names(speaker_suggestions([turn(1, "s1", text, 0)]), "s1"), [name])
+
     # 5. Name before the greeting ------------------------------------------------
     def test_name_first_greeting_in_the_call(self):
         result = speaker_suggestions([

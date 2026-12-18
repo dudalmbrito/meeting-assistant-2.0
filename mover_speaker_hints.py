@@ -1559,7 +1559,23 @@ ZH_FALSE_STARTS = (
     "说", "說", "觉得", "覺得", "不是", "在", "想", "这样", "這樣", "一个", "一個", "从", "從",
     "因为", "因為", "真", "要", "那个", "那個", "这个", "這個", "做", "负责", "負責",
 )
-# The ASR often leaves no stop after a name: "\u5927\u5bb6\u597d\u6211\u53eb\u5b8b\u5c27\u5a01\u6765\u81ea\u534e\u4e3a". After
+# Surname + given characters that are everyday words, not names: "方案",
+# "高兴", "周末". A candidate equal to one of these, or starting with one
+# ("方法论"), is not a name.
+ZH_COMMON_WORDS = set(
+    "方案 方面 方法 方向 方便 方式 方针 方才 方圆 方位 方言 方形 方块 方程 方格 "
+    "高兴 高度 高级 高校 高效 高速 高手 高层 高峰 高中 高温 高考 高端 高价 "
+    "王国 王者 王牌 金额 金融 金钱 金子 金牌 周期 周末 周围 周到 周边 周年 周一 周二 周三 "
+    "周四 周五 周六 周日 万一 万元 万能 万岁 张开 张贴 张口 李子 黄金 黄色 黄瓜 白色 白天 白板 "
+    "白菜 白白 江湖 江南 石头 石油 毛病 毛巾 马上 马路 马虎 程序 程度 林业 罗列 钱包 段落 "
+    "任务 任何 任意 史上 余额 余下 叶子 钟头 钟表 陆续 陆地 范围 夏天 夏季 付款 付出 熊猫 "
+    "雷达 龙头 陶瓷 黎明 贺卡 顾客 顾问 严格 严重 武器 莫名 向前 向上 向下 向后 曾经 田地 "
+    "董事 于是 何时 何况 郑重 谢谢 许多 许可 陈述 陈列 孙子 胡说 朱红 常常 宋体 唐突 "
+    "方塊 高層 高峰 王國 金額 金錢 週期 週末 周圍 萬一 萬元 張開 張貼 黃金 黃色 白板 "
+    "毛巾 馬上 馬路 程序 錢包 任務 鐘頭 鐘錶 陸續 範圍 顧客 顧問 嚴格 嚴重 謝謝 許多 陳述 "
+    "孫子 董事 段落".split()
+)
+# The ASR often leaves no stop after a name: "\u5927\u5bb6\u597d\u6211\u53eb\u5468\u5b50\u6db5\u6765\u81ea\u6df1\u5733". After
 # \u6211\u53eb/\u6211\u662f/\u672c\u4eba, the name may also end where one of these words starts.
 ZH_INTRO_FOLLOWERS = (
     "\u6765\u81ea", "\u4f86\u81ea", "\u4ece", "\u5f9e", "\u5728", "\u662f", "\u8d1f\u8d23", "\u8ca0\u8cac", "\u4eca\u5929", "\u5927\u5bb6", "\u7684", "\u548c", "\u8ddf",
@@ -1592,9 +1608,19 @@ ZH_ROLE_INTROS = (
 ZH_NAME_INTRO = re.compile(r"(?:我是|我叫|本人)")
 # Z2: 我姓X / 免贵姓X: only the surname.
 ZH_SURNAME_INTRO = re.compile(r"(?:免贵姓|免貴姓|我姓)")
+# Before 我是/我叫/本人 in its clause there may be only greetings and
+# fillers ("大家好，我是王磊", "喂，我是…"), never other words.
+ZH_INTRO_LEAD = re.compile(
+    r"(?:大家好|大家|各位好|各位|你们好|你們好|你好|您好|嗯|呃|啊|哦|喂|那|好的|好|OK|ok"
+    r"|[，,。！？!?；;：:、\s])*"
+)
+ZH_CLAUSE_STOPS = set("，,。！？!?；;：: \t\n")  # joined parts are split by spaces
+ZH_SENTENCE_STOPS = set("。！？!?；;\n")
 # Z7: on a call, at the start: 喂，我是X / 我是X部的Y.
 ZH_CALL_LEAD = re.compile(r"(?:[嗯呃啊哦喂]+[，,。!！\s]*)*")
-ZH_DEPARTMENT = re.compile(r"我是[\u3400-\u9fff]{1,8}?(?:部|组|組|公司|中心|团队|團隊|处|處|科)的")
+ZH_DEPARTMENT = re.compile(r"我是(?P<unit>[\u3400-\u9fff]{1,8}?)(?:部|组|組|公司|中心|团队|團隊|处|處|科)的")
+# Words that never are part of a department name ("我是说来自公司的…").
+ZH_NOT_UNIT = ("说", "說", "来自", "來自", "从", "從", "在", "觉得", "覺得", "想", "是", "不", "我")
 # Z4: handover at the end of the caller's speech.
 ZH_HANDOVER_BEFORE = re.compile(r"(?:下面有请|下面有請|有请|有請|该你了[，,]?|該你了[，,]?|请|請)")
 ZH_HANDOVER_AFTER_REQUEST = re.compile(r"(?:发言|發言|来讲一下|來講一下|讲一下|講一下|说一下|說一下|来说一下|來說一下|来说|來說)")
@@ -1636,7 +1662,7 @@ def zh_name(text, start, followers=()):
     surname = next((s for s in ZH_SURNAMES_2 if text.startswith(s, start)), None)
     if surname is None and start < len(text) and text[start] in ZH_SURNAMES:
         surname = text[start]
-    if surname is None:
+    if surname is None or text.startswith(tuple(ZH_COMMON_WORDS), start):
         return None, start
     after = start + len(surname)
     for title in sorted(ZH_TITLES, key=len, reverse=True):
@@ -1653,15 +1679,43 @@ def zh_name(text, start, followers=()):
     return None, start
 
 
+def zh_span(text, position, stops):
+    """[start, end) of the clause or sentence of text around position."""
+    start = position
+    while start > 0 and text[start - 1] not in stops:
+        start -= 1
+    end = position
+    while end < len(text) and text[end] not in stops:
+        end += 1
+    return start, end
+
+
+def zh_blocked_sentences(text):
+    """Sentences where 我是 opens a false start ("我是说…"): no introduction there."""
+    return [
+        zh_span(text, cue.start(), ZH_SENTENCE_STOPS)
+        for cue in re.finditer("我是", text)
+        if text[cue.end():].startswith(ZH_FALSE_STARTS)
+    ]
+
+
 def zh_introductions(block):
     """Z1, Z2, Z3 and Z7 in a mostly Chinese block."""
     text, found = block["text"], []
     lead = ZH_CALL_LEAD.match(text).end()
     call = text[:lead].strip().startswith("喂")
+    blocked = zh_blocked_sentences(text)
+
+    def in_blocked(position):
+        return any(start <= position < end for start, end in blocked)
+
     for cue in ZH_NAME_INTRO.finditer(text):
-        after = text[cue.end():]
-        if cue.group() == "我是" and after.startswith(ZH_FALSE_STARTS):
+        if in_blocked(cue.start()):
             continue
+        clause_start, _ = zh_span(text, cue.start(), ZH_CLAUSE_STOPS)
+        if ZH_INTRO_LEAD.fullmatch(text, clause_start, cue.start()) is None:
+            continue
+        after = text[cue.end():]
         if LATIN.match(after[:1] or " "):
             name, end = proper_name(text, cue.end(), capitals=NAME_CAPITALS)
         else:
@@ -1673,11 +1727,15 @@ def zh_introductions(block):
         else:
             found.append(named_zh(block, name, cue.start(), end, "autoapresentacao", "alta"))
     department = ZH_DEPARTMENT.match(text, lead)
-    if department:
+    if department and not in_blocked(department.start()) and not any(
+        word in department["unit"] for word in ZH_NOT_UNIT
+    ):
         name, end = zh_name(text, department.end())
         if name:
             found.append(named_zh(block, name, department.start(), end, "identificacao", "media"))
     for cue in ZH_SURNAME_INTRO.finditer(text):
+        if in_blocked(cue.start()):
+            continue
         position = cue.end()
         surname = next((s for s in ZH_SURNAMES_2 if text.startswith(s, position)), None)
         if surname is None and position < len(text) and text[position] in ZH_SURNAMES:
@@ -1690,7 +1748,7 @@ def zh_introductions(block):
                 item["surname_only"] = True
             found.append(item)
     for cue in (cue for pattern in ZH_ROLE_INTROS for cue in pattern.finditer(text)):
-        if on_edge(block, cue.start("role"), cue.end("role")):
+        if in_blocked(cue.start()) or on_edge(block, cue.start("role"), cue.end("role")):
             continue
         found.append(suggestion(None, cue["role"], "autoapresentacao", block, cue.start(), cue.end()))
     return [item for item in found if item]
