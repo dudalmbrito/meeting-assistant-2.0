@@ -383,6 +383,7 @@ const req = async () => ({llama_cpp:{ok:true}, whisper_model:"W04", llm_model:"f
 let info, lang;
 function renderLangSeg(){}
 function loadRecovery(){}
+function renderOutputs(){}
 """
             + page[begin:finish]
             + """

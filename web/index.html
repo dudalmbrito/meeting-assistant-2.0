@@ -118,6 +118,11 @@ svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .rec-card{grid-row:span 2}
 .rec-card .field{margin-top:auto;padding-top:18px;display:flex;flex-direction:column;gap:10px}
 .field label{font-size:12px;font-weight:600;color:var(--muted)}
+.field .call-toggle{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer}
+.field .call-toggle.hidden,.call-options.hidden{display:none}
+.call-options{display:flex;flex-direction:column;gap:8px}
+.call-options .hint{font-size:12px;line-height:1.45;margin:0}
+#micMeter label+label{margin-left:18px}
 select{width:100%;padding:9px 12px;border:1px solid var(--border-2);border-radius:9px;background:var(--panel)}
 .rec-btn{padding:13px 18px;font-size:15px;border-radius:12px}
 .rec-dot{width:10px;height:10px;border-radius:50%;background:#fff}
@@ -349,7 +354,13 @@ dialog{width:min(520px,94vw);border:1px solid var(--border);border-radius:12px;p
             <div class="field">
               <label for="micSel" data-i18n="microphone">Microfone</label>
               <select id="micSel"></select>
-              <button class="btn rec rec-btn" id="recBtn"><span class="rec-dot"></span><span data-i18n="startRecording">Começar a gravar</span></button>
+              <label class="call-toggle hidden" id="callToggle"><input type="checkbox" id="callOn"> <span data-i18n="captureCall">Capturar chamada (Meet, WeCom…)</span></label>
+              <div class="call-options hidden" id="callOptions">
+                <label for="outSel" data-i18n="callOutput">Onde você ouve a chamada</label>
+                <select id="outSel"></select>
+                <p class="hint" data-i18n="callHint">Grava o que toca nessa saída e o seu microfone, mesmo que você esteja no mudo na chamada. Use fone para a voz dos outros não entrar duas vezes e avise os participantes.</p>
+              </div>
+              <button class="btn rec rec-btn" id="recBtn"><span class="rec-dot"></span><span id="recBtnText" data-i18n="startRecording">Começar a gravar</span></button>
             </div>
           </div>
           <label class="card drop clickable" id="drop">
@@ -392,7 +403,7 @@ dialog{width:min(520px,94vw);border:1px solid var(--border);border-radius:12px;p
           <li data-s="done"><span class="n">3</span><span data-i18n="stepDone">Pronto</span></li>
         </ol>
       </div>
-      <div id="micMeter" class="hidden"><label><span data-i18n="micLevel">Nível do microfone</span> <meter id="micLevel" min="0" max="1" value="0"></meter></label> <span id="micSilence" role="status"></span></div>
+      <div id="micMeter" class="hidden"><label><span data-i18n="micLevel">Nível do microfone</span> <meter id="micLevel" min="0" max="1" value="0"></meter></label> <label id="sysMeter" class="hidden"><span data-i18n="sysLevel">Som da chamada</span> <meter id="sysLevel" min="0" max="1" value="0"></meter></label> <span id="micSilence" role="status"></span></div>
       <div id="reviewPanel" class="meeting-tools hidden">
         <div class="revision-picker"><label for="revisionSel" data-i18n="version">Versão</label><select id="revisionSel"></select><button class="btn sm hidden" id="restoreRevision" data-i18n="restore">Restaurar</button></div>
         <div id="translationStatus" class="translation-status" role="status"></div>
@@ -457,6 +468,7 @@ const I18N = {
   startTitle:"Iniciar",startLead:"Configure os idiomas e escolha a fonte do conteúdo.",contentKind:"Tipo de conteúdo",
   kindAuto:"Automático",kindNarrative:"História ou entrevista",speechLang:"Idioma da transcrição",
   speechLangHint:"Automático: W04. Idioma explícito: indicado para áudio monolíngue; pode degradar fala mista.",autoDetect:"Detecção automática",
+  captureCall:"Capturar chamada (Meet, WeCom…)",callOutput:"Onde você ouve a chamada",callHint:"Grava o que toca nessa saída e o seu microfone, mesmo que você esteja no mudo na chamada. Use fone para a voz dos outros não entrar duas vezes e avise os participantes.",defaultOutput:"Padrão do Windows ({name})",startCall:"Capturar chamada",sysLevel:"Som da chamada",liveCall:"Captura de chamada",noMicSignal:"Microfone sem sinal.",noCallSound:"Nenhum som da chamada há 20 segundos. Se alguém estiver falando, confira se a saída escolhida é a mesma da chamada.",callLost:"O som do computador foi interrompido. Tentando reconectar; o microfone continua gravando.",
   recordLive:"Gravar ao vivo",recordLead:"Grava o áudio primeiro. A transcrição começa ao encerrar a gravação.",microphone:"Microfone",
   startRecording:"Começar a gravar",audioFile:"Arquivo de áudio",audioLead:"Arraste o arquivo aqui ou clique para escolher.",
   existingTranscript:"Transcrição existente",transcriptLead:"Gera a ata a partir de um <code>.txt</code> salvo antes.",
@@ -545,6 +557,7 @@ const I18N = {
   startTitle:"Start",startLead:"Set the languages and choose the content source.",contentKind:"Content type",
   kindAuto:"Automatic",kindNarrative:"Story or interview",speechLang:"Transcription language",
   speechLangHint:"Automatic: W04. An explicit language suits single-language audio and may degrade mixed speech.",autoDetect:"Automatic detection",
+  captureCall:"Capture a call (Meet, WeCom…)",callOutput:"Where you hear the call",callHint:"Records what plays on this output and your microphone, even while you are muted in the call. Use a headset so the others are not recorded twice, and tell the participants.",defaultOutput:"Windows default ({name})",startCall:"Capture call",sysLevel:"Call sound",liveCall:"Call capture",noMicSignal:"No microphone signal.",noCallSound:"No call sound for 20 seconds. If someone is speaking, check that the chosen output is the one the call uses.",callLost:"The computer sound was interrupted. Reconnecting; the microphone is still recording.",
   recordLive:"Record live",recordLead:"Records the audio first. Transcription starts when you stop recording.",microphone:"Microphone",
   startRecording:"Start recording",audioFile:"Audio file",audioLead:"Drag the file here or click to choose.",
   existingTranscript:"Existing transcript",transcriptLead:"Creates the minutes from a <code>.txt</code> saved earlier.",
@@ -633,6 +646,7 @@ const I18N = {
   startTitle:"开始",startLead:"设置语言并选择内容来源。",contentKind:"内容类型",
   kindAuto:"自动",kindNarrative:"故事或访谈",speechLang:"转写语言",
   speechLangHint:"自动：W04。指定语言适合单语音频，混合语言时效果可能变差。",autoDetect:"自动检测",
+  captureCall:"录制通话（Meet、企业微信等）",callOutput:"通话声音的播放设备",callHint:"录制该设备播放的声音和您的麦克风，即使您在通话中已静音也会录制。请使用耳机，避免他人的声音被录入两次，并告知参会者。",defaultOutput:"Windows 默认设备（{name}）",startCall:"开始录制通话",sysLevel:"通话声音",liveCall:"通话录制",noMicSignal:"麦克风没有信号。",noCallSound:"已有 20 秒没有通话声音。如果有人正在说话，请检查所选设备是否与通话使用的设备一致。",callLost:"电脑声音已中断，正在重新连接；麦克风仍在录音。",
   recordLive:"现场录音",recordLead:"先录制音频，停止录音后开始转写。",microphone:"麦克风",
   startRecording:"开始录音",audioFile:"音频文件",audioLead:"将文件拖到此处，或点击选择。",
   existingTranscript:"已有转写稿",transcriptLead:"根据之前保存的 <code>.txt</code> 生成纪要。",
@@ -818,6 +832,7 @@ async function loadInfo() {
   const pick = info.mics.find(m => String(m.id) === keep) || info.mics.find(m => m.id === info.default_mic);
   if (pick) sel.value = pick.id;
   $("#recBtn").disabled = !info.mics.length;
+  renderOutputs();
 }
 // Fala declarada em pt/en/zh: a ata sai no mesmo idioma. Detecção automática:
 // o idioma da interface; se ele não estiver disponível, o padrão do config.json.
@@ -1026,7 +1041,7 @@ function renderLive() {
 }
 function renderHeaderLive() {
   const a = live.ata;
-  $("#title").textContent = a?.titulo || (live.kind === "mic" ? t("liveRecording") : live.fonte || t("processing"));
+  $("#title").textContent = a?.titulo || (live.kind === "mic" ? t(live.call ? "liveCall" : "liveRecording") : live.fonte || t("processing"));
   $("#subtitle").textContent = a?.meta ? [a.meta.data, a.meta.fonte, a.meta.duracao].filter(Boolean).join(" · ")
     : (live.started_at ? t("startedAt", {time: new Date(live.started_at).toLocaleTimeString(uiLocale(), {hour:"2-digit", minute:"2-digit"})}) : "");
   if (live.id && (live.ata || ["error","cancelled"].includes(live.phase)))
@@ -1036,7 +1051,13 @@ function renderHeaderLive() {
 function renderMeter() {
   $("#micMeter").classList.toggle("hidden", live?.phase !== "recording");
   $("#micLevel").value = live?.meter?.level || 0;
-  $("#micSilence").textContent = live?.meter?.silent ? t("noSignal") : "";
+  const system = live?.call ? live.meter?.system : null;
+  $("#sysMeter").classList.toggle("hidden", !live?.call);
+  $("#sysLevel").value = system?.level || 0;
+  $("#micSilence").textContent = [
+    live?.meter?.silent ? t(live.call ? "noMicSignal" : "noSignal") : "",
+    system && !system.connected ? t("callLost") : system?.silent ? t("noCallSound") : "",
+  ].filter(Boolean).join(" ");
 }
 function renderProgressLive() {
   setProgress(live.phase, live.status, live.progress);
@@ -1624,17 +1645,36 @@ async function loadRecovery() {
   }));
 }
 
+/* Chamada: o som que sai do computador, somado ao microfone. */
+function renderOutputs() {
+  const outputs = info?.outputs || [], sel = $("#outSel"), keep = store.get("ma.output", "default");
+  const current = outputs.find(o => o.id === info?.default_output);
+  sel.replaceChildren(new Option(t("defaultOutput", {name: current?.name || "?"}), "default"), ...outputs.map(o => new Option(o.name, o.id)));
+  sel.value = outputs.some(o => o.id === keep) ? keep : "default";
+  $("#callToggle").classList.toggle("hidden", !outputs.length);
+  $("#callOn").checked = !!outputs.length && store.get("ma.call", "0") === "1";
+  renderCallOption();
+}
+function renderCallOption() {
+  const on = $("#callOn").checked;
+  $("#callOptions").classList.toggle("hidden", !on);
+  $("#recBtnText").dataset.i18n = on ? "startCall" : "startRecording";
+  $("#recBtnText").textContent = t(on ? "startCall" : "startRecording");
+}
+
 /* ------------------------------------------------------------------ iniciar jobs */
 $("#newBtn").addEventListener("click", () => { $("#startView").dataset.touched = "1"; showStart() });
 $("#goLive").addEventListener("click", showLive);
 $("#folderBtn").addEventListener("click", () => post("/api/open-folder").catch(e => toast(e.message, true)));
 $("#micSel").addEventListener("change", e => store.set("ma.mic", e.target.value));
+$("#outSel").addEventListener("change", e => store.set("ma.output", e.target.value));
+$("#callOn").addEventListener("change", e => { store.set("ma.call", e.target.checked ? "1" : "0"); renderCallOption() });
 
 $("#recBtn").addEventListener("click", async () => {
   const device = parseInt($("#micSel").value, 10);
   if (Number.isNaN(device)) return toast(t("selectMic"), true);
   $("#recBtn").disabled = true;
-  try { await post("/api/jobs/mic", {device, lang, content_kind:$("#contentKind").value, declared:$("#meetingLang").value}) } catch (e) { toast(e.message, true) }
+  try { await post("/api/jobs/mic", {device, lang, output:$("#callOn").checked ? $("#outSel").value : null, content_kind:$("#contentKind").value, declared:$("#meetingLang").value}) } catch (e) { toast(e.message, true) }
   finally { $("#recBtn").disabled = false }
 });
 $("#stopBtn").addEventListener("click", async () => {

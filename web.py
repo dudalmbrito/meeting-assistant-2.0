@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 import app as core
 import mover_mvp as mover
 from mover_asr_quality import assess
+from mover_call_audio import DEFAULT_OUTPUT, CallMixer, SystemAudio, list_outputs
 from mover_minutes import DEFAULT_POLICY, DETAIL_LEVELS, generate_minutes
 from app import LABELS, hms, log
 from mover_representation import corrected_rows
@@ -244,6 +245,88 @@ class RecordingOnly(core.MicRecorder):
                 interval_peak = 0.0
 
 
+class CallRecorder(RecordingOnly):
+    """Microphone plus the computer sound, mixed into the same mono WAV."""
+
+    survives_mic_loss = True  # an unplugged headset must not end the call capture
+    SYSTEM_SILENCE = 20  # the others may listen for a while before it is a warning
+
+    def __init__(self, device, on_chunk, cfg, wav_path, output=DEFAULT_OUTPUT):
+        super().__init__(device, on_chunk, cfg, wav_path)
+        self.output = output
+        self.system = None
+        self.system_state = {"level": 0.0, "silent": False, "connected": True}
+
+    def _cb(self, indata, frames, t, status):
+        if status:
+            log.info("mic status: %s", status)
+        self.q.put(("mic", time.perf_counter(), indata[:, 0].copy()))
+
+    def start(self):
+        import sounddevice as sd
+
+        # Both sources use the microphone's rate, so nothing is resampled here.
+        rate = core.input_sample_rate(sd, self.device)
+        self.system = SystemAudio(
+            self.output, rate, lambda start, block: self.q.put(("system", start, block))
+        )
+        self.system.start()
+        super().start()
+
+    def stop(self):
+        try:
+            if self.system:
+                self.system.stop()
+        finally:
+            super().stop()
+
+    def _drain(self, wav):
+        wav.setframerate(self.in_sr)
+        mixer = CallMixer(self.in_sr)
+        last_report = last_sound = last_voice = time.monotonic()
+        peaks = [0.0, 0.0]
+
+        def write(final=False):
+            nonlocal last_sound, last_voice
+            mic, system = mixer.take(final)
+            if not len(mic):
+                return
+            mixed = core.np.clip(mic + system, -1, 1)
+            wav.writeframes((mixed * 32767).astype("<i2").tobytes())
+            now = time.monotonic()
+            for index, samples in enumerate((mic, system)):
+                level, quiet = capture_level(samples, 0)
+                peaks[index] = max(peaks[index], level)
+                if not quiet and index:
+                    last_sound = now
+                elif not quiet:
+                    last_voice = now
+
+        while not (self.stop_ev.is_set() and self.q.empty()):
+            try:
+                source, at, block = self.q.get(timeout=0.15)
+            except queue.Empty:
+                source = None
+            if source == "mic":
+                mixer.mic(at, block)
+            elif source == "system":
+                mixer.system(at, block)
+            if not self.stop_ev.is_set():
+                mixer.keep_time(time.perf_counter())
+            write()
+            now = time.monotonic()
+            if now - last_report >= 0.5:
+                last_report = now
+                self.system_state = {
+                    "level": peaks[1],
+                    "silent": now - last_sound >= self.SYSTEM_SILENCE,
+                    "connected": bool(self.system and self.system.connected),
+                }
+                self.emit_meter(peaks[0], now - last_voice >= 5)
+                peaks[:] = [0.0, 0.0]
+        write(final=True)
+
+
 def capture_level(block, silent_frames):
     level = float(core.np.max(core.np.abs(block))) if len(block) else 0.0
     return min(level, 1.0), silent_frames + len(block) if level < 0.005 else 0
@@ -256,6 +339,7 @@ def meeting_language(value):
 
 
 # --------------------------------------------------------------------------- Jobs
+CALL_SOURCE = "chamada (computador e microfone)"
 DEGENERATE_STATUS = (
     "A transcrição saiu degenerada (o mesmo trecho repetido) mesmo após a "
     "segunda tentativa. A ata não foi gerada."
@@ -680,29 +764,48 @@ class Runner:
         else:
             Path(path).unlink(missing_ok=True)
 
-    def job_mic(self, device, lang, policy=DEFAULT_POLICY, declared="auto"):
-        mid = meeting_id("reuniao")
+    def job_mic(
+        self, device, lang, policy=DEFAULT_POLICY, declared="auto", output=None
+    ):
+        """Record the microphone and, with `output`, the call heard on it."""
+        source = CALL_SOURCE if output else "microfone"
+        mid = meeting_id("chamada" if output else "reuniao")
         files = self.files(mid)
         files.set_preferences(
             meeting_language=declared,
             content_kind=policy_kind(policy),
-            source="microfone",
+            source=source,
             recovery_pending=True,
         )
         recording = files.file("gravacao.wav")
-        recorder = RecordingOnly(device, lambda _: None, self.cfg, str(recording))
+        if output:
+            recorder = CallRecorder(
+                device, lambda _: None, self.cfg, str(recording), output
+            )
+        else:
+            recorder = RecordingOnly(device, lambda _: None, self.cfg, str(recording))
         if isinstance(recorder, core.MicRecorder):
             recorder.meter = lambda level, silent: self.bus.publish(
-                {"type": "meter", "level": level, "silent": silent}
+                {
+                    "type": "meter",
+                    "level": level,
+                    "silent": silent,
+                    "system": getattr(recorder, "system_state", None),
+                }
             )
         self.rec = recorder
         self.bus.phase(
             "recording",
             id=mid,
             device="audio",
+            call=bool(output),
             rec_started=datetime.datetime.now().isoformat(timespec="seconds"),
         )
-        self.bus.status("Gravando áudio. A transcrição começa depois de parar.")
+        self.bus.status(
+            "Capturando a chamada e o microfone. A transcrição começa depois de parar."
+            if output
+            else "Gravando áudio. A transcrição começa depois de parar."
+        )
         try:
             capture_wav(recorder, self.cancel)
         finally:
@@ -715,7 +818,7 @@ class Runner:
             raise Cancelled()
         with mover.gpu_slot(mover.source_root()):
             self.process_audio(
-                recording, mid, "microfone", lang, self._work(mid), policy
+                recording, mid, source, lang, self._work(mid), policy
             )
 
     def stop_mic(self):
@@ -1228,10 +1331,18 @@ def info():
     except Exception as e:
         log.warning("microfones: %s", e)
         mics, default = [], None
+    try:
+        speakers, default_speaker = list_outputs()
+        outputs = [{"id": i, "name": n} for i, n in speakers]
+    except Exception as e:
+        log.warning("saídas de áudio: %s", e)
+        outputs, default_speaker = [], None
     return {
         "llama_cpp": {"ok": ok, "msg": msg},
         "mics": mics,
         "default_mic": default,
+        "outputs": outputs,
+        "default_output": default_speaker,
         "languages": list(LABELS),
         "ata_language": cfg["ata_language"],
         "llm_model": model,
@@ -1475,6 +1586,14 @@ async def job_mic(request: Request):
         raise HTTPException(503, "Microfone indisponível neste ambiente.") from exc
     if device not in {identifier for identifier, _ in devices}:
         raise HTTPException(400, "O dispositivo selecionado não está disponível.")
+    output = body.get("output")
+    if output is not None:
+        try:
+            speakers, _ = list_outputs()
+        except OSError as exc:
+            raise HTTPException(503, "Som do computador indisponível.") from exc
+        if not speakers or output not in {DEFAULT_OUTPUT, *(key for key, _ in speakers)}:
+            raise HTTPException(400, "A saída de áudio selecionada não está disponível.")
     policy = minutes_policy(
         body.get("content_kind", "auto"),
         body.get("detail", "detailed"),
@@ -1483,12 +1602,13 @@ async def job_mic(request: Request):
     )
     runner.start(
         "mic",
-        "microfone",
+        CALL_SOURCE if output else "microfone",
         runner.job_mic,
         device,
         lang,
         policy,
         meeting_language(body.get("declared", "auto")),
+        output,
     )
     return {"ok": True}
 
@@ -1886,7 +2006,8 @@ def retained_audio():
                 and not prefs.get("recovery_dismissed")
                 and recording.is_file()
             ):
-                items[mid] = (recording, "Microfone", mid, prefs)
+                label = "Chamada" if prefs.get("source") == CALL_SOURCE else "Microfone"
+                items[mid] = (recording, label, mid, prefs)
         except (OSError, ValueError, HTTPException):
             continue
     if not runner.busy:
