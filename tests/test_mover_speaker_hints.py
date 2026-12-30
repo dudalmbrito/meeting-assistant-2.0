@@ -1671,3 +1671,167 @@ class ShortRepliesAndCamaraFormsTest(unittest.TestCase):
                     turn(2, "s2", "Presidente, boa tarde. Vou concluir agora.", 3),
                 ])
                 self.assertNotIn("s2", result["suggestions"])
+
+
+class VocativeTest(unittest.TestCase):
+    """The measured forms of address: right side, wrong side, commas."""
+
+    LONG = "Era isso que eu queria dizer sobre o orçamento deste ano."
+    ANSWER = "O orçamento foi aprovado ontem e segue para a direção."
+
+    def after(self, opening, before=LONG):
+        """s1 speaks, s2 opens with the text, s3 goes on."""
+        return speaker_suggestions(talk(before, opening, answers=False))
+
+    def before(self, text, reply=ANSWER, gap=1):
+        """s1 says the text, s2 speaks next."""
+        return speaker_suggestions([turn(1, "s1", text, 0, end=9), turn(2, "s2", reply, 9 + gap, end=20 + gap)])
+
+    def test_openings_that_name_who_spoke_before(self):
+        for opening in (
+            "Nós é que agradecemos, Dra. Marina. Vamos seguir.",
+            "Eu que lhe agradeço, Dra. Marina.",
+            "Agradeço, Dra. Marina.",
+            "Pois não, Dra. Marina.",
+            "Perfeito, Dra. Marina. Então seguimos assim.",
+            "Exatamente, Dra. Marina.",
+            "Sim, Dra. Marina. Vamos por partes.",
+            "Excelente, Dra. Marina. Isso ajuda muito.",
+            "Muito bem, Dra. Marina!",
+            "Parabéns, Dra. Marina, pela apresentação.",
+            "Dra. Marina, parabéns pela apresentação.",
+            "Dra. Marina, muito obrigado pelas palavras.",
+        ):
+            with self.subTest(opening=opening):
+                result = self.after(opening)
+                self.assertEqual(only(result, "s1"), [("Marina", None, "resposta", "media")])
+                self.assertEqual(list(result["suggestions"]), ["s1"])
+
+    def test_calls_and_questions_that_name_who_speaks_next(self):
+        for text in (
+            "Vamos seguir a pauta. Dra. Marina, V.Sa. tem a palavra.",
+            "Vamos seguir a pauta. Dra. Marina, a senhora quer falar?",
+            "Vamos seguir a pauta. Dra. Marina, pode continuar.",
+            "Dra. Marina, quer falar sobre isso?",
+            "Dra. Marina, a senhora está com a palavra.",
+            "Vamos seguir a pauta. Dra. Marina, qual foi o valor aprovado?",
+            "Dra. Marina, qual foi o valor aprovado?",
+            "Vamos seguir a pauta. Dra. Marina, prossiga.",
+            "Vamos seguir a pauta. Pois não, Dra. Marina.",
+            "Vamos ouvir a próxima. Está pronta para começar, Dra. Marina?",
+            "Temos mais uma convidada. Seja bem-vinda, Dra. Marina.",
+            "Temos mais uma convidada. Boa tarde, Dra. Marina.",
+        ):
+            with self.subTest(text=text):
+                result = self.before(text)
+                self.assertEqual(only(result, "s2"), [("Marina", None, "vocativo", "media")])
+                self.assertEqual(list(result["suggestions"]), ["s2"])
+
+    def test_forms_that_hold_without_punctuation(self):
+        for text in (
+            "vamos seguir a pauta então pois não Dra. Marina",
+            "vamos seguir a pauta então por favor Dra. Marina",
+            "temos mais uma convidada na sala boa tarde Dra. Marina",
+            "Dra. Marina V.Sa. está com a palavra",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(only(self.before(text), "s2"), [("Marina", None, "vocativo", "media")])
+
+    def test_forms_that_need_the_comma(self):
+        for opening in (
+            "Perfeito Dra. Marina então seguimos assim",
+            "Sim Dra. Marina falou disso",
+            "Excelente Dra. Marina isso ajuda",
+            "Nós é que agradecemos Dra. Marina vamos seguir",
+            "Dra. Marina muito obrigado pelas palavras",
+        ):
+            with self.subTest(opening=opening):
+                self.assertEqual(self.after(opening)["suggestions"], {})
+        self.assertEqual(self.before("Vamos seguir. Dra. Marina qual foi o valor?")["suggestions"], {})
+
+    def test_ambiguous_vocatives_name_nobody(self):
+        for text in (
+            "O valor subiu, Dra. Marina, e depois caiu bastante. Agora vamos seguir com a pauta do dia.",
+            "Isso é importante, não é, Dra. Marina? Depois a direção decidiu outra coisa.",
+            "Encerramos esta parte. Obrigado, Dra. Marina.",
+            "Encerramos esta parte. Dra. Marina.",
+            "Dra. Marina.",
+            "Boa tarde, Dra. Marina, Dr. Paulo e Dr. Pedro.",
+            "Boa tarde, Dra. Marina.",
+            "Dra. Marina, o valor subiu bastante neste ano.",
+            "Vamos seguir a pauta. Dra. Marina, da direção, tem a palavra na lei.",
+            "Falamos com a relatora, Dra. Marina, que tem a palavra final.",
+            "Vamos seguir. Alguém quer falar, Dr. Paulo, Dra. Marina?",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.before(text)["suggestions"], {})
+                self.assertEqual(speaker_suggestions(talk(self.LONG, text, answers=False))["suggestions"], {})
+
+    def test_absent_late_or_other_person(self):
+        text = "Vamos seguir a pauta. Dra. Marina, qual foi o valor aprovado?"
+        self.assertEqual(self.before(text, gap=15)["suggestions"], {})
+        self.assertEqual(self.before(text, "Dra. Marina, posso responder primeiro.")["suggestions"], {})
+        self.assertEqual(self.after("Perfeito, Dra. Marina.", "Dra. Marina, esse é o valor.")["suggestions"], {})
+        self.assertEqual(self.after("Perfeito, Então. Seguimos assim.")["suggestions"], {})
+
+    def test_an_untitled_name_must_be_seen_elsewhere(self):
+        opening = talk(self.LONG, "Perfeito, Marina. Seguimos assim.", answers=False)
+        self.assertEqual(speaker_suggestions(opening)["suggestions"], {})
+        elsewhere = [turn(9, "s2", "Depois eu falo com a Marina sobre isso.", 90)]
+        self.assertEqual(only(speaker_suggestions(opening + elsewhere), "s1"), [("Marina", None, "resposta", "media")])
+
+    def test_english_is_left_out(self):
+        turns = [turn(1, "s1", "We moved on to the next one. Dr. Laura, what is the budget of this?", 0, end=5),
+                 turn(2, "s2", "The budget is the same as last year.", 6)]
+        self.assertEqual(speaker_suggestions(turns)["suggestions"], {})
+
+    def twice(self, first, second):
+        return speaker_suggestions(
+            talk(self.LONG, first, answers=False)
+            + [turn(4, "s1", self.ANSWER, 30, end=35), turn(5, "s2", second, 36, end=40)]
+        )
+
+    def test_repeated_sure_forms_give_high_confidence(self):
+        result = self.twice("Perfeito, Dra. Marina.", "Excelente, Dra. Marina.")
+        self.assertEqual(only(result, "s1"), [("Marina", None, "resposta", "alta")])
+        result = self.twice("Dra. Marina, muito obrigado.", "Dra. Marina, muito obrigado.")
+        self.assertEqual(only(result, "s1"), [("Marina", None, "resposta", "media")])
+        self.assertNotIn("s1", self.twice("Perfeito, Dra. Marina.", "Perfeito, Dra. Renata.")["suggestions"])
+
+    def test_reinforcement_only_confirms(self):
+        alone = self.twice("Boa tarde, Dra. Marina.", "Dra. Marina, o valor subiu bastante.")
+        self.assertNotIn("s1", alone["suggestions"])
+        for opening in ("Boa tarde, Dra. Marina.", "Dra. Marina, o valor subiu bastante."):
+            with self.subTest(opening=opening):
+                result = self.twice("Muito obrigado, Dra. Marina.", opening)
+                self.assertEqual(only(result, "s1"), [("Marina", None, "agradecimento", "alta")])
+                other = self.twice("Muito obrigado, Dra. Marina.", opening.replace("Marina", "Renata"))
+                self.assertEqual(only(other, "s1"), [("Marina", None, "agradecimento", "media")])
+
+
+class ShortAndFullNameTest(unittest.TestCase):
+    def thanked(self, first, second, *more):
+        return speaker_suggestions([
+            turn(1, "s1", "Era isso que eu queria dizer.", 0),
+            turn(2, "s2", f"Obrigado, Deputado {first}.", 3),
+            turn(3, "s1", "O valor foi aprovado ontem.", 10),
+            turn(4, "s2", f"Obrigado, Deputado {second}.", 13),
+            *more,
+        ])
+
+    def test_surname_and_full_name_are_one_person(self):
+        for pair in (("Lippi", "Vitor Lippi"), ("Vitor Lippi", "Lippi"), ("Vitor", "Vitor Lippi")):
+            with self.subTest(pair=pair):
+                result = self.thanked(*pair)
+                self.assertEqual([s["name"] for s in result["suggestions"]["s1"]], ["Vitor Lippi"])
+                self.assertEqual(result["conflicts"], [])
+
+    def test_whole_words_only(self):
+        result = self.thanked("Lima", "Ana Colima")
+        self.assertEqual(result["suggestions"], {})
+        self.assertEqual(result["conflicts"][0]["value"], "Ana Colima / Lima")
+
+    def test_a_surname_of_two_people_is_not_joined(self):
+        other = turn(9, "s3", "Ontem o Deputado Pedro Silva falou disso.", 60)
+        self.assertEqual(self.thanked("Silva", "Ana Silva", other)["suggestions"], {})
+        self.assertEqual(self.thanked("Silva", "Ana Silva")["suggestions"]["s1"][0]["name"], "Ana Silva")

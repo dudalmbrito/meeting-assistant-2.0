@@ -33,6 +33,14 @@ pergunta, Marta" opening a speech names the reliable speaker who stopped
 within ADDRESSED_SECONDS, and so does "Marta, ..." right after that speaker
 asked or offered something ("alguma dúvida?").
 
+Other vocatives in Portuguese follow the same logic ("Vocatives in
+Portuguese" below): "Perfeito, X" opening a speech names who spoke before, and
+"X, V.Exa. quer falar?" closing one names who speaks next. They only name a
+speaker no other cue names, or raise the confidence of the same name.
+
+A surname and the full name are one person ("Lippi", "Vitor Lippi"), unless
+the surname fits two people of the meeting.
+
 Some transcripts come out all lowercase. Only in such a meeting a lowercase
 word after a strong cue ("my name is", "i'm") can be a name, outside a long
 list of common words, and it is suggested with medium confidence. Stops the
@@ -885,10 +893,59 @@ def folded(name):
 
 
 def same_person(a, b):
-    """"Luiz Fabiano" and "Luiz Fabiano Costa" name the same person."""
+    """"Luiz Fabiano" and "Luiz Fabiano Costa" name the same person, and so do
+    "Lippi" and "Vitor Lippi": the short form starts or ends the long one, in
+    whole words."""
     a, b = folded(a), folded(b)
     short, long = sorted((a, b), key=len)
-    return bool(short) and long[: len(short)] == short
+    return bool(short) and short in (long[: len(short)], long[-len(short) :])
+
+
+def same_start(a, b):
+    """The narrower test for one name on two speakers: there "Leite" and
+    "Ricardo Leite" are kept, each for the user to check."""
+    a, b = folded(a), folded(b)
+    return bool(a and b) and a[: len(b)] == b[: len(a)]
+
+
+def person_matcher(names):
+    """same_person for one meeting, given the names heard in it.
+
+    A surname that fits two different people of the meeting ("Silva" with
+    "Ana Silva" and "Pedro Silva") is neither of them. The first name keeps
+    joining: the cues of one speaker already say which "Ana" it is."""
+    full = {tuple(folded(name)) for name in names}
+    full = [name for name in full if len(name) > 1]
+    unclear = {}
+
+    def ambiguous(short):
+        if short not in unclear:
+            fits = [
+                name for name in full
+                if len(name) > len(short) and short in (name[: len(short)], name[-len(short) :])
+            ]
+            unclear[short] = any(
+                not same_person(" ".join(one), " ".join(other))
+                for i, one in enumerate(fits) for other in fits[i + 1 :]
+            )
+        return unclear[short]
+
+    def match(a, b):
+        if not same_person(a, b):
+            return False
+        a, b = sorted((tuple(folded(a)), tuple(folded(b))), key=len)
+        return b[: len(a)] == a or not ambiguous(a)
+
+    return match
+
+
+def names_heard(all_blocks):
+    """The names said after a title anywhere in the meeting."""
+    for block in all_blocks:
+        for cue in TITLED_NAME.finditer(block["text"] or ""):
+            name, _ = person(block["text"], cue.start())
+            if name:
+                yield name
 
 
 # Between a call and the speech it calls there may be short replies of
@@ -1148,7 +1205,7 @@ def window_suggestion(name, kind, win, start, end):
 # Sentence ends, not the dot of "Sr." or "Dra.".
 SENTENCE_END = re.compile(
     r"(?<!\bSr\.)(?<!\bSra\.)(?<!\bDr\.)(?<!\bDra\.)(?<!\bProf\.)(?<!\bProfa\.)"
-    r"(?<!\bExmo\.)(?<!\bExma\.)(?<!\bExa\.)(?<!\bSrs\.)(?<=[.!?…;])\s+"
+    r"(?<!\bExmo\.)(?<!\bExma\.)(?<!\bExa\.)(?<!\bSa\.)(?<!\bSrs\.)(?<=[.!?…;])\s+"
 )
 
 
@@ -1467,7 +1524,7 @@ def greetings(all_blocks, index, cue_pattern=GREETING, kind="cumprimento"):
     return [(speaker, item) for speaker, item in items if item]
 
 
-def greeting_names(items, others):
+def greeting_names(items, others, match=same_person):
     """Greeting suggestions of one speaker against their other names.
 
     Returns (kept, clash). A name another cue already gives wins; a different
@@ -1477,19 +1534,19 @@ def greeting_names(items, others):
         return [], None
     names = [item["name"] for item in others if item["name"]]
     for item in items:
-        names_off = [n for n in names if not same_person(n, item["name"])]
+        names_off = [n for n in names if not match(n, item["name"])]
         if names_off:
             return [], " / ".join(sorted({max(names_off, key=len), item["name"]}))
     if names:
         return [], None
     first = items[0]
-    off = [i["name"] for i in items if not same_person(i["name"], first["name"])]
+    off = [i["name"] for i in items if not match(i["name"], first["name"])]
     if off:
         return [], " / ".join(sorted({first["name"], *off}))
     return [max(items, key=lambda item: len(item["name"]))], None
 
 
-def floor_names(items):
+def floor_names(items, match=same_person):
     """Combine handover and thanks suggestions of one speaker.
 
     The same person in a handover and a thanks gives one high-confidence
@@ -1500,7 +1557,7 @@ def floor_names(items):
     groups = []
     for item in items:
         for group in groups:
-            if any(same_person(item["name"], other["name"]) for other in group):
+            if any(match(item["name"], other["name"]) for other in group):
                 group.append(item)
                 break
         else:
@@ -1525,7 +1582,7 @@ def floor_names(items):
     return [combined], None
 
 
-def deduplicated(items):
+def deduplicated(items, match=same_person):
     items = sorted(
         items, key=lambda item: (item["kind"] != "autoapresentacao", item["start_seconds"] or 0)
     )
@@ -1535,7 +1592,7 @@ def deduplicated(items):
         if key in seen or (item["name"] is None and item["role"] is None):
             continue
         if item["role"] is None and any(
-            other["name"] and same_person(other["name"], item["name"]) for other in kept
+            other["name"] and match(other["name"], item["name"]) for other in kept
         ):
             continue
         seen.add(key)
@@ -1879,20 +1936,20 @@ def question(all_blocks, index):
     return item
 
 
-def questions_into(found, asked):
+def questions_into(found, asked, match=same_person):
     """Add repeated vocative questions; let one confirm another cue."""
     for speaker, items in asked.items():
         groups = []
         for item in items:
             for group in groups:
-                if same_person(group[0]["name"], item["name"]):
+                if match(group[0]["name"], item["name"]):
                     group.append(item)
                     break
             else:
                 groups.append([item])
         own = found.setdefault(speaker, [])
         for group in groups:
-            same = [i for i in own if i["name"] and same_person(i["name"], group[0]["name"])]
+            same = [i for i in own if i["name"] and match(i["name"], group[0]["name"])]
             if same:
                 for other in same:
                     if other["confidence"] == "media":
@@ -2033,14 +2090,8 @@ def addressed(all_blocks, index, lowercase=False):
     block = all_blocks[index]
     if not block["mostly_own"] or mostly_cjk(block["text"]):
         return None
-    asker, position, others = block["speaker_id"], index - 1, set()
-    while position >= 0 and not all_blocks[position]["eligible"]:
-        others.add(all_blocks[position]["speaker_id"])
-        position -= 1
-    if position < 0:
-        return None
-    previous = all_blocks[position]
-    if previous["speaker_id"] == asker or others - {None, asker, previous["speaker_id"]}:
+    asker, previous = block["speaker_id"], previous_speaker(all_blocks, index)
+    if not previous:
         return None
     ended, begins = previous["end_seconds"], block["start_seconds"]
     if ended is None or begins is None or not 0 <= begins - ended <= ADDRESSED_SECONDS:
@@ -2067,7 +2118,7 @@ def addressed(all_blocks, index, lowercase=False):
     return (previous["speaker_id"], item, answers) if item else None
 
 
-def addressed_into(found, addresses):
+def addressed_into(found, addresses, match=same_person):
     """Add the names of addressed questions where no other cue has a say.
 
     addresses: {speaker: [(asker, item, answers)]}. Two names for one speaker,
@@ -2079,10 +2130,10 @@ def addressed_into(found, addresses):
         own = found.setdefault(speaker, [])
         if any(item["name"] for item in own):
             continue
-        if any(not same_person(items[0]["name"], item["name"]) for item in items):
+        if any(not match(items[0]["name"], item["name"]) for item in items):
             continue
         if any(
-            item["name"] and same_person(item["name"], items[0]["name"])
+            item["name"] and match(item["name"], items[0]["name"])
             for other, theirs in found.items()
             if other != speaker
             for item in theirs
@@ -2095,6 +2146,373 @@ def addressed_into(found, addresses):
         if any(askers.count(asker) >= ADDRESSED_MANY for asker in askers):
             best["confidence"] = "alta"
         own.append(best)
+
+
+# ---------------------------------------------------------------------------
+# Vocatives in Portuguese, by where the name is and what the sentence does
+# (5,350 of them in 206 PublicHearingBR hearings). A name in the first
+# sentence of a speech is of who spoke before ("Perfeito, X", "Nós é que
+# agradecemos, X"), unless the sentence calls or asks X, who then speaks next;
+# a name in the last sentence is of who speaks next. A name in the middle of
+# a speech, "Obrigado, X." closing it, a name alone and lists name nobody.
+# These only name a speaker no other cue names, or confirm the same name.
+
+VOCATIVE_SURE = 0.95
+# Measured share of right names for each form. Forms under 0.9 never create a
+# suggestion: they only confirm one.
+VOCATIVE_FORMS = {
+    "chamada no fim": 0.98, "agradeço no início": 0.97, "resposta no início": 0.99,
+    "elogio no início": 0.97, "chamada no início": 0.95, "pergunta no fim": 0.96,
+    "pedido no fim": 0.96, "pois não no fim": 0.99, "nome e ? no fim": 0.99,
+    "cumprimento no fim": 0.99, "pergunta no início": 0.91, "X, obrigado no início": 0.90,
+    "por favor X no fim": 0.90, "por favor, X no fim": 0.85, "cumprimento no início": 0.86, "X, no início": 0.79,
+}
+VOCATIVE_CREATES = 0.9
+VOCATIVE_BREAK = re.compile(r"\s*(?:[,;:!?.…–—-]|$)")
+# "o Relator, Deputado X", "nosso convidado, Dr. X": who X is, not a call.
+APPOSITION = re.compile(
+    r"(?<![\w'’])(?i:o|a|os|as|ao|à|do|da|pelo|pela|no|na|nosso|nossa|meu|minha|seu|sua|um|uma|com)"
+    r"\s+(?:[\w'’]+[- ]?){1,6},\s*$"
+)
+# "X, Y e Z", and "X, da Defensoria", "X, que está aqui": X is talked about.
+LISTED = re.compile(
+    r"\s*,\s*(?:" + TITLE + r"\s+)*[A-ZÀ-ÖØ-Þ][a-zß-öø-ÿ]+[^.!?]{0,60}?(?:,|\s(?i:e)\s)"
+    r"|\s*,\s*" + TITLE + r"\s+[A-ZÀ-ÖØ-Þ]"
+)
+TALKED_ABOUT = re.compile(
+    r"\s*,\s*(?i:que(?!r)|d[aoe]s?|president[ea]|diretora?|secretári|representante|coordenadora?"
+    r"|autora?|relatora?|líder|professora?|doutora?)(?![\w'’-])"
+)
+CALLED = re.compile(
+    r"(?<![\w'’])(?i:(?<!peço )(?<!pedir )(?<!usar )(?<!pedi )(?:a|da|fazer uso da) palavra(?!\s+(?:ao?|à|para|est[áa] garantida)(?![\w'’]))"
+    r"|pode(?:ria)? (?:falar|começar|iniciar|prosseguir|continuar)"
+    r"|(?:dispõe|disporá|terá|tem)\s+(?:de\s+)?(?:até\s+|mais\s+)?\S+\s+minutos?"
+    r"|(?:quer|gostaria de|deseja) (?:falar|responder|usar|fazer|comentar|complementar|acrescentar)"
+    r"|está (?:nos|me) ouvindo|(?:nos|me) ouve|está on-?line|está conectad[oa])(?![\w'’])"
+)
+# Also without the comma: "Deputado X V.Exa. tem a palavra".
+CALLED_AFTER = re.compile(
+    r"\s+(?i:o senhor|a senhora|v\.?\s?(?:exa|sa)\.?|vossa excelência|você)\s+(?i:tem|terá|dispõe|disporá|está)"
+    r"\s+(?i:a palavra|com a palavra|(?:de\s+)?(?:até\s+|mais\s+)?\S+\s+minutos?)(?![\w'’])"
+)
+REQUESTED = re.compile(r"\s*,\s*(?i:por favor|por gentileza|prossiga|continue|pode seguir)(?![\w'’])")
+SAID_THANKS = re.compile(r"(?i:obrigad[oa]|agrade[çc])")
+WE_THANK = re.compile(
+    r"\s*(?:[\w'’]+[,.!]\s+)?(?i:(?:(?:eu|nós|a gente)\s+)?(?:é\s+)?(?:que\s+|quem\s+)?(?:(?:lhe|te|também|já)\s+)*"
+    r"agrade(?:ço|cemos|ce))(?:\s+(?i:muito|demais|também|desde já))?\s*,\s*"
+)
+THANKED_AFTER = re.compile(r"\W*(?:[\w'’]+\W+){0,3}?(?i:obrigad[oa])(?![\w'’])")
+SAID_GREETING = re.compile(
+    r"(?<![\w'’])(?i:bom dia|boa tarde|boa noite|olá|oi|(?:muito\s+)?bem[- ]vind[oa]|cumpriment\w+|saúdo|saudar)(?![\w'’])"
+)
+CLOSING_GREETING = re.compile(
+    r"\s*(?i:bom dia|boa tarde|boa noite|(?:sejam?\s+)?(?:muito\s+)?bem[- ]vind[oa])(?:\s*,)?\s+"
+)
+SAID_ATTENTION = re.compile(
+    r"(?<![\w'’])(?i:por favor|por gentileza|conclu(?:a|ir|indo)|um (?:minuto|minutinho|instante|segundo)"
+    r"|calma|silêncio|tempo|pela ordem|questão de ordem|peço|microfone)(?![\w'’])"
+)
+PRAISED = re.compile(
+    r"\s*(?i:(?:meus\s+)?parabéns|excelente|(?:está\s+)?ótimo|muito bem|brilhante|maravilha|bravo)"
+    r"(?:\s+(?:[\w'’]+\s+){0,2}[\w'’]+)?\s*[,!]\s*"
+)
+PRAISED_AFTER = re.compile(r"\s*,\s*(?:[\w'’]+,?\s+){0,6}?(?i:parabéns|parabeniz\w+)(?![\w'’])")
+AGREED = re.compile(
+    r"\s*(?i:sim|não|exatamente|exato|isso(?: mesmo)?|concordo|perfeito|certo|claro|correto|pois não"
+    r"|ok|o\.k\.|(?:é\s+)?verdade|com certeza|está (?:bem|bom|certo)|tá (?:bom|certo)|combinado|sem dúvida|de acordo)"
+    r"\s*[,!]\s*"
+)
+LAST_COMMA = re.compile(r",\s*(?=[^,?]*\?\s*$)")
+AT_YOUR_SERVICE = re.compile(r"\s*(?i:pois não|por favor)\s*,?\s*")
+PORTUGUESE = {
+    "que", "não", "de", "uma", "um", "para", "é", "eu", "você", "senhor", "senhora", "está", "tem",
+    "o", "e", "do", "da", "em", "com", "isso", "mais", "pode", "quer", "seu", "sua", "se", "ao",
+}
+
+ENGLISH = {"the", "and", "you", "is", "of", "to", "it", "that", "in", "we"}
+
+
+def portuguese(text, otherwise=False):
+    """True when the text has more Portuguese than English small words; a
+    text with as many of each ("Excelente, Marina.") follows otherwise."""
+    words = [word.casefold() for word in WORD.findall(text)]
+    ours = sum(word in PORTUGUESE for word in words)
+    theirs = sum(word in ENGLISH for word in words)
+    return otherwise if ours == theirs else ours > theirs
+
+
+def sentence_spans(text):
+    """[(start, end)] of the sentences of text."""
+    spans, start = [], 0
+    for stop in SENTENCE_END.finditer(text):
+        if text[start : stop.start()].strip():
+            spans.append((start, stop.start()))
+        start = stop.end()
+    if text[start:].strip():
+        spans.append((start, len(text)))
+    return spans
+
+
+def vocative_at(text, start, end, known):
+    """(name, from, to, titled) of the person that text[start:end] opens
+    talking to, after at most four words and a comma, or None."""
+    sentence = text[start:end]
+    places = [0]
+    for comma in re.finditer(r"[,!—–]\s+", sentence):
+        if len(sentence[: comma.start()].split()) > 4:
+            break
+        places.append(comma.end())
+    for place in places:
+        name, to = person(sentence, place)
+        if not name:
+            continue
+        titled = sentence[place:to] != name
+        if not addressable(sentence, place, name, titled) or not (titled or known(name)):
+            continue
+        rest = sentence[to:]
+        if LISTED.match(rest) or TALKED_ABOUT.match(rest) or APPOSITION.search(sentence[:place]):
+            return None
+        return name, place, to, titled
+    return None
+
+
+def named_after(sentence, cue, known):
+    """The vocative right after a cue such as "Perfeito, "."""
+    if not cue:
+        return None
+    name, to = person(sentence, cue.end())
+    if (
+        not name
+        or not VOCATIVE_BREAK.match(sentence, to)
+        or LISTED.match(sentence, to)
+        or TALKED_ABOUT.match(sentence, to)
+    ):
+        return None
+    titled = sentence[cue.end() : to] != name
+    if not addressable(sentence, cue.end(), name, titled) or not (titled or known(name)):
+        return None
+    return name, to
+
+
+def opening_vocative(text, known):
+    """(form, points back, name, start, end) for the first sentence, or None."""
+    spans = sentence_spans(text)
+    if not spans:
+        return None
+    start, end = spans[0]
+    sentence = text[start:end]
+    asks = sentence.rstrip().endswith("?")
+
+    def result(form, back, name, left, right):
+        return form, back, name, start + left, start + right
+
+    if SAID_THANKS.search(sentence):
+        found = named_after(sentence, WE_THANK.match(sentence), known)
+        if found:
+            return result("agradeço no início", True, found[0], 0, found[1])
+        found = vocative_at(text, start, end, known)
+        if found and sentence[found[2] :].lstrip()[:1] in (",", "!") and THANKED_AFTER.match(sentence, found[2]):
+            return result("X, obrigado no início", True, found[0], found[1], found[2])
+        return None
+    if SAID_GREETING.search(sentence):
+        hits = greeted(sentence)
+        hit = one_person(hits)
+        if hit and not LISTED.match(sentence, hit[2]) and len(hits) == 1:
+            return result("cumprimento no início", True, *hit)
+        return None
+    found = vocative_at(text, start, end, known)
+    if found:
+        name, left, right, titled = found
+        rest = sentence[right:]
+        if (rest.lstrip()[:1] == "," and CALLED.search(rest)) or CALLED_AFTER.match(rest):
+            return result("chamada no início", False, name, left, right)
+    if SAID_ATTENTION.search(sentence) or DOUBT_BEFORE.search(sentence):
+        return None
+    praise = named_after(sentence, PRAISED.match(sentence), known)
+    if praise:
+        return result("elogio no início", True, praise[0], 0, praise[1])
+    if found and PRAISED_AFTER.match(rest):
+        return result("elogio no início", True, name, left, right)
+    if asks:
+        if found and rest.lstrip()[:1] == ",":
+            return result("pergunta no início", False, name, left, right)
+        return None
+    agreed = named_after(sentence, AGREED.match(sentence), known)
+    if agreed:
+        return result("resposta no início", True, agreed[0], 0, agreed[1])
+    if found and left == 0 and rest.lstrip()[:1] == ",":
+        return result("X, no início", True, name, left, right)
+    return None
+
+
+def closing_vocative(text, known):
+    """(form, name, start, end) for the last sentence of a speech, or None."""
+    spans = sentence_spans(text)
+    if len(spans) < 2:
+        # Without punctuation the end of the speech is its last words.
+        for cue in re.finditer(r"(?<![\w'’])(?i:pois não|por favor|bom dia|boa tarde|boa noite)\s+", text):
+            name, to = person(text, cue.end())
+            if cue.start() and name and to == len(text.rstrip(" .")) and text[: cue.start()].rstrip()[-1:] not in ",":
+                if addressable(text, cue.end(), name, text[cue.end() : to] != name):
+                    form = "pois não no fim" if cue.group().casefold().startswith("pois") else (
+                        "por favor X no fim" if cue.group().casefold().startswith("por") else "cumprimento no fim")
+                    return form, name, cue.start(), to
+        return None
+    start, end = spans[-1]
+    sentence = text[start:end]
+    if SAID_THANKS.search(sentence):
+        return None
+    for pattern, form in ((AT_YOUR_SERVICE, "pois não no fim"), (CLOSING_GREETING, "cumprimento no fim")):
+        cue = pattern.match(sentence)
+        found = named_after(sentence, cue, known)
+        if found and not sentence[found[1] :].strip(" .!"):
+            if sentence.lstrip()[:3].casefold() == "por":
+                form = "por favor, X no fim" if "," in cue.group() else "por favor X no fim"
+            return form, found[0], start, start + found[1]
+    found = vocative_at(text, start, end, known)
+    if found:
+        name, left, right, titled = found
+        rest = sentence[right:]
+        if (rest.lstrip()[:1] == "," and CALLED.search(rest)) or CALLED_AFTER.match(rest):
+            return "chamada no fim", name, start + left, start + right
+        if REQUESTED.match(rest):
+            return "pedido no fim", name, start + left, start + right
+        if rest.lstrip()[:1] == "," and sentence.rstrip().endswith("?"):
+            return "pergunta no fim", name, start + left, start + right
+    for cue in LAST_COMMA.finditer(sentence):
+        found = named_after(sentence, cue, known)
+        if found and re.fullmatch(r"\s*\?\s*", sentence[found[1] :]) and not APPOSITION.search(sentence[: cue.end()]) and not TITLED_NAME.search(sentence[: cue.start()]):
+            return "nome e ? no fim", found[0], start + cue.start(), start + found[1]
+    return None
+
+
+INSIDE = re.compile(
+    r"(?:(?<=[a-zß-öø-ÿ]\s)|(?<=,\s)|(?<![\w'’])" + TITLE + r"\s+)([A-ZÀ-ÖØ-Þ][\w'’-]*)"
+)
+
+
+def names_inside(all_blocks):
+    """{capitalized word: blocks that have it after a title or mid-sentence},
+    what seen_as_name() looks for, once for the whole meeting."""
+    seen = {}
+    for index, block in enumerate(all_blocks):
+        for cue in INSIDE.finditer(block["text"] or ""):
+            seen.setdefault(cue[1], set()).add(index)
+    return seen
+
+
+def opens_talking_to(text, name):
+    opening = folded(re.sub(r"[^\w\s]", " ", text[:THANKS_ADDRESSEE_OPENING]))
+    return folded(name)[0] in opening
+
+
+def vocatives(all_blocks, index, inside, lowercase=False, local=True):
+    """[(speaker, suggestion)] from the vocatives around this block: its first
+    sentence names who spoke before, and the first or last sentence of the
+    speech before it may name this block's speaker. inside: names_inside();
+    local: the meeting is in Portuguese."""
+    block, items = all_blocks[index], []
+    if mostly_cjk(block["text"]):
+        return []
+
+    def keep(speaker, item, form):
+        if item:
+            item["form"] = form
+            items.append((speaker, item))
+
+    def known(at):
+        return lambda name: lowercase or bool(inside.get(name.split()[0], set()) - {at})
+
+    previous, begins = previous_speaker(all_blocks, index), block["start_seconds"]
+    if previous and block["mostly_own"] and portuguese(block["text"], local):
+        opening = opening_vocative(block["text"], known(index))
+        ended = previous["end_seconds"]
+        if (
+            opening and opening[1]
+            and ended is not None and begins is not None and 0 <= begins - ended <= ADDRESSED_SECONDS
+            and not opens_talking_to(previous["text"], opening[2])
+        ):
+            form, _, name, start, end = opening
+            keep(previous["speaker_id"], suggestion(name, None, "resposta", block, start, end, confidence="media"), form)
+    if not block["eligible"] or passed_on(all_blocks, index):
+        return items
+    win = window(all_blocks, index)
+    if (
+        not win or win["end_seconds"] is None or begins is None or not portuguese(win["text"], local)
+        or not 0 <= begins - win["end_seconds"] <= HANDOVER_SECONDS
+    ):
+        return items
+    text, names = win["text"], known(win["first"])
+    calls = []
+    closing = closing_vocative(text, names)
+    if closing:
+        calls.append(closing)
+    opening = opening_vocative(text, names)
+    if opening and not opening[1] and closes_speech(text, opening[4]):
+        calls.append((opening[0], *opening[2:]))
+    for form, name, start, end in calls:
+        asks = form in ("pergunta no fim", "pergunta no início", "nome e ? no fim")
+        name_start = text.rindex(name, start, end)
+        if (
+            asks and begins - win["end_seconds"] > QUESTION_SECONDS
+            or not trusted(win, name_start, name_start + len(name))
+            or ABSENT_AFTER.match(text, end)
+            or STAND_IN.search(block["text"][:ADDRESS_OPENING])
+            or opens_talking_to(block["text"], name)
+        ):
+            continue
+        keep(block["speaker_id"], window_suggestion(name, "vocativo", win, start, end), form)
+    return items
+
+
+def previous_speaker(all_blocks, index):
+    """The last reliable block before this one, when it is of someone else and
+    nothing of a third person is in between; else None."""
+    asker, position, others = all_blocks[index]["speaker_id"], index - 1, set()
+    while position >= 0 and not all_blocks[position]["eligible"]:
+        others.add(all_blocks[position]["speaker_id"])
+        position -= 1
+    if position < 0:
+        return None
+    previous = all_blocks[position]
+    if previous["speaker_id"] == asker or others - {None, asker, previous["speaker_id"]}:
+        return None
+    return previous
+
+
+def vocatives_into(found, called, match=same_person):
+    """Name speakers no other cue names, and confirm the names others give.
+
+    A form measured at VOCATIVE_CREATES or more names with medium confidence;
+    at VOCATIVE_SURE or more and heard twice, with high. A vocative of the
+    same name in another speech raises the confidence of another cue."""
+    for speaker, items in called.items():
+        own = [item for item in found.get(speaker, []) if item["name"]]
+        if own:
+            for item in own:
+                agree = [
+                    v for v in items
+                    if match(v["name"], item["name"]) and not set(v["segment_ids"]) & set(item["segment_ids"])
+                ]
+                if agree and item["confidence"] != "alta":
+                    item["confidence"] = "alta" if item["confidence"] == "media" else "media"
+                    item["vocative_quote"] = agree[0]["quote"]
+            continue
+        items = [v for v in items if VOCATIVE_FORMS[v["form"]] >= VOCATIVE_CREATES]
+        if not items or any(not match(items[0]["name"], v["name"]) for v in items):
+            continue
+        if any(
+            item["name"] and match(item["name"], items[0]["name"])
+            for other, theirs in found.items() if other != speaker for item in theirs
+        ):
+            continue
+        items.sort(key=lambda v: -VOCATIVE_FORMS[v["form"]])
+        best = dict(items[0])
+        best["name"] = max((v["name"] for v in items), key=len)
+        sure = [v for v in items if VOCATIVE_FORMS[v["form"]] >= VOCATIVE_SURE]
+        if len({tuple(v["segment_ids"]) for v in sure}) >= 2:
+            best["confidence"] = "alta"
+        found.setdefault(speaker, []).append(best)
 
 
 # ---------------------------------------------------------------------------
@@ -2184,13 +2602,17 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor, calls, mentioned, asked, addresses = {}, {}, [], {}, {}, {}
+    found, floor, calls, mentioned, asked, addresses, called = {}, {}, [], {}, {}, {}, {}
     exchanges = {"cumprimento": {}, "despedida": {}}
+    inside = names_inside(all_blocks)
+    local = portuguese(" ".join(block["text"] for block in all_blocks))
     for index, block in enumerate(all_blocks):
         address = addressed(all_blocks, index, lowercase)
         if address:
             speaker, item, answers = address
             addresses.setdefault(speaker, []).append((block["speaker_id"], item, answers))
+        for speaker, item in vocatives(all_blocks, index, inside, lowercase, local):
+            called.setdefault(speaker, []).append(item)
         if not block["eligible"]:
             continue
         found.setdefault(block["speaker_id"], []).extend(
@@ -2215,35 +2637,42 @@ def speaker_suggestions(turns):
         if len(calls) >= ROLL_CALL_MANY:
             item["confidence"] = "alta"
         floor.setdefault(speaker, []).append(item)
+    collected = [found, floor, asked, called, *exchanges.values()]
+    match = person_matcher(
+        [item["name"] for group in collected for items in group.values() for item in items if item["name"]]
+        + [item["name"] for rows in addresses.values() for _, item, _ in rows]
+        + list(names_heard(all_blocks))
+    )
     conflicts = []
     for speaker, items in floor.items():
-        kept, clash = floor_names(items)
+        kept, clash = floor_names(items, match)
         found.setdefault(speaker, []).extend(kept)
         if clash:
             conflicts.append({"type": "passagem", "value": clash, "speakers": [speaker]})
     for kind, greeting in exchanges.items():
         for speaker, items in greeting.items():
-            kept, clash = greeting_names(items, found.get(speaker, []))
+            kept, clash = greeting_names(items, found.get(speaker, []), match)
             found.setdefault(speaker, []).extend(kept)
             if clash:
                 conflicts.append({"type": kind, "value": clash, "speakers": [speaker]})
-    questions_into(found, asked)
-    addressed_into(found, addresses)
-    found = {speaker: deduplicated(items) for speaker, items in found.items()}
+    questions_into(found, asked, match)
+    addressed_into(found, addresses, match)
+    vocatives_into(found, called, match)
+    found = {speaker: deduplicated(items, match) for speaker, items in found.items()}
 
     # Talking about X in the third person rules X out for this speaker.
     for speaker, refs in mentioned.items():
         for name, quote in refs:
             dropped = False
             for item in found.get(speaker, []):
-                if item["name"] and same_person(item["name"], name):
+                if item["name"] and match(item["name"], name):
                     item["name"] = None
                     dropped = True
             if dropped:
                 conflicts.append(
                     {"type": "referencia", "value": name, "speakers": [speaker], "quote": quote}
                 )
-    found = {speaker: deduplicated(items) for speaker, items in found.items()}
+    found = {speaker: deduplicated(items, match) for speaker, items in found.items()}
 
     # One speaker with two different names from any cues ("I'm Kiran" and
     # "I'm Tomas" on one mixed speaker): no name for that speaker, and a
@@ -2254,7 +2683,7 @@ def speaker_suggestions(turns):
         for item in items:
             if not item["name"]:
                 continue
-            group = next((g for g in groups if same_person(g[0]["name"], item["name"])), None)
+            group = next((g for g in groups if match(g[0]["name"], item["name"])), None)
             if group is None:
                 groups.append([item])
             else:
@@ -2279,7 +2708,7 @@ def speaker_suggestions(turns):
                     continue
                 key = item[field].casefold()
                 if field == "name":
-                    key = next((k for k in owners if same_person(k, key)), key)
+                    key = next((k for k in owners if same_start(k, key)), key)
                 owners.setdefault(key, (item[field], set()))[1].add(speaker)
         for key, (value, speakers) in owners.items():
             if len(speakers) < 2:
@@ -2288,12 +2717,12 @@ def speaker_suggestions(turns):
             for speaker in speakers:
                 for item in found[speaker]:
                     if item[field] and (
-                        same_person(item[field], key)
+                        same_start(item[field], key)
                         if field == "name"
                         else item[field].casefold() == key
                     ):
                         item[field] = None
-        found = {speaker: deduplicated(items) for speaker, items in found.items()}
+        found = {speaker: deduplicated(items, match) for speaker, items in found.items()}
     for speaker in mixed:
         items = found.get(speaker, [])
         several_roles = len({item["role"] for item in items if item["role"]}) > 1
@@ -2301,7 +2730,7 @@ def speaker_suggestions(turns):
             item["name"] = None
             if several_roles:
                 item["role"] = None
-    found = {speaker: deduplicated(items) for speaker, items in found.items()}
+    found = {speaker: deduplicated(items, match) for speaker, items in found.items()}
     check_gender(found, all_blocks)
     return {
         "suggestions": {speaker: items for speaker, items in sorted(found.items()) if items},
