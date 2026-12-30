@@ -28,6 +28,11 @@ names who answers, with high confidence when a meeting has
 ROLL_CALL_MANY of them. The time of a suggestion is the start of the turn
 where its quote starts.
 
+A question addressed by name points back: "Marta, uma dúvida" or "mais uma
+pergunta, Marta" opening a speech names the reliable speaker who stopped
+within ADDRESSED_SECONDS, and so does "Marta, ..." right after that speaker
+asked or offered something ("alguma dúvida?").
+
 Some transcripts come out all lowercase. Only in such a meeting a lowercase
 word after a strong cue ("my name is", "i'm") can be a name, outside a long
 list of common words, and it is suggested with medium confidence. Stops the
@@ -697,6 +702,18 @@ def edge_spans(turn, speaker):
     return None if None in spans else spans
 
 
+def mostly_own(turn):
+    """True when most words of an uncertain turn are of the turn's speaker."""
+    speaker, words = turn.get("speaker_id"), turn.get("words") or []
+    if (
+        not speaker
+        or turn.get("speaker_state") != "assigned"
+        or str(turn.get("segment_id") or "").startswith("import-")
+    ):
+        return False
+    return 2 * sum(word.get("speaker_id") == speaker for word in words) > len(words)
+
+
 def blocks(turns):
     """Join consecutive turns of one speaker. Uncertain turns break a block."""
     result = []
@@ -734,6 +751,7 @@ def blocks(turns):
             {
                 "speaker_id": speaker,
                 "eligible": eligible,
+                "mostly_own": eligible or mostly_own(turn),
                 "text": stripped,
                 "edges": [(s - lead, e - lead) for s, e in edges or []],
                 "segment_ids": [segment],
@@ -1890,6 +1908,196 @@ def questions_into(found, asked):
 
 
 # ---------------------------------------------------------------------------
+# A question addressed by name to who has just spoken: "Marta, uma dúvida",
+# "mais uma pergunta, Marta", "Laura, quick question", or "Marta, ..." right
+# after a question or an offer ("alguma dúvida?"). The name goes to the
+# previous reliable speaker. A name alone with no question before it names
+# nobody: in the Câmara's hearings one in four goes to someone else.
+
+ADDRESSED_SECONDS = 15
+ADDRESSED_MANY = 2
+ADDRESSED_LEAD = re.compile(
+    r"\s*(?:(?i:bom dia|boa tarde|boa noite|tudo bem|good morning|good afternoon|(?:muito )?obrigad[oa]"
+    r"|thank you|thanks|bom|bem|então|ok|okay|olha|sim|não|ah|é|e|mas|oi|olá|perfeito|certo|tá|tá bom"
+    r"|legal|desculpa|desculpe|só|so|well|yeah|yes|no|and|but|right|oh|um|uh|hi|hey|hello|sorry|great)"
+    r"(?![\w'’-])\s*[,.!?…]*\s*)*"
+)
+DOUBT = r"(?:dúvida|pergunta|questão|perguntinha|duvidazinha)(?![\w'’-])"
+# After the name: "[,] só uma dúvida", "[,] mais uma pergunta". English needs
+# the comma: "Interesting question", "It's just a question" name nobody.
+DOUBT_AFTER = re.compile(
+    r"(?:\s*,)?\s+(?i:(?:(?:eu\s+)?(?:só\s+)?(?:tenho|queria tirar|queria fazer|vou fazer|faço)\s+)?"
+    r"(?:(?:só|apenas|mais|tenho)\s+)*(?:uma|outra)\s+(?:(?:outra|última|rápida|pequena)\s+)?" + DOUBT + r")"
+    r"|\s*,\s*(?i:(?:(?:i have|i've got|i’ve got|just|one more|another|a|one)\s+)*(?:quick\s+)?question(?![\w'’-]))"
+)
+DOUBT_ASK = re.compile(
+    r"\s*,\s*(?i:(?:eu\s+)?(?:só\s+)?(?:posso|poderia|queria)\s+(?:só\s+)?(?:te\s+|lhe\s+)?"
+    r"(?:perguntar|fazer uma pergunta|tirar uma dúvida)|deixa?\s+eu\s+(?:só\s+)?(?:te\s+|lhe\s+)?perguntar"
+    r"|(?:can|could|may)\s+i\s+(?:just\s+)?ask|let\s+me\s+ask)(?![\w'’-])"
+)
+# Before the name: "tenho uma dúvida, ", "mais uma pergunta ", "question for ".
+DOUBT_BEFORE = re.compile(
+    r"(?i:(?:(?:eu\s+)?(?:tenho|queria tirar|queria fazer|vou fazer)\s+)?(?:(?:só|apenas|mais|tenho)\s+)*"
+    r"(?:(?:uma|outra)\s+(?:(?:outra|última|rápida|pequena)\s+)?)?" + DOUBT
+    + r"|(?:(?:i have|i've got|i’ve got|just|one more|another|a|one)\s+)*(?:quick\s+)?question(?P<to>\s+for)?)"
+    r"\s*,?\s+"
+)
+# "uma pergunta Marta fez": the name is of who asked, not of who is asked.
+ASKED_BY = re.compile(r"\s+(?i:fez|faz|fazia|perguntou|trouxe|levantou|colocou|had|has|asked|raised)(?![\w'’-])")
+OFFER = re.compile(
+    r"(?i:(?:alguma|mais|outra) (?:dúvida|pergunta|questão)|dúvidas|ficou claro|deu para entender"
+    r"|any (?:other |more )?(?:questions?|comments?)|anything else|does that make sense|is that clear)"
+)
+OFFER_TAIL = 120
+# "Deputado X, V.Exa. quer falar?": X is called, not answered.
+CALLS_AFTER = re.compile(
+    r"\s*,?\s*(?i:v\.\s?exa\.|vossa excelência|o senhor|a senhora|você|you|do you|would you|can you|could you)"
+    r"\s+(?i:quer|gostaria|tem|terá|pode|poderia|dispõe|want|like|go)(?![\w'’-])"
+)
+# Capitalized openings that are no names, besides BLOCKED and COMMON_WORDS.
+NOT_ADDRESSED = {
+    word
+    for word in """
+    tenho faço há houve existe surgiu ficou fica resta restou repito repete seria será era foi
+    tira tirar deixa deixe surge vem veio cabe segue apenas exato exata correto correta incorreto
+    incorretos perfeito perfeita positivo negativo verdade beleza legal show ótimo ótima excelente
+    maravilha tranquilo valeu primeiro primeira segundo segunda terceiro terceira último última
+    enfim aliás inclusive porém contudo todavia portanto logo assim quanto quantos quantas qual quais
+    cadê será queria gostaria posso poderia pode podemos temos vamos opa ei eita nossa caramba
+    colega colegas amigo amiga chefe moço moça querido querida alguém outra mais sobre
+    exactly correct absolutely sure perfect wait actually question quick another final last first
+    """.split()
+}
+NOT_ADDRESSED_ENDING = re.compile(r"(?:mente|[aei]mos|ndo-se|['’](?:s|m|re|ll|ve|t|d))$")
+
+
+def addressable(text, start, name, titled):
+    """The name filter for a word that opens a sentence with a capital."""
+    word = name.split()[0].casefold()
+    if folded(name)[0] in NOT_NAMES | NOT_CALLERS | GREETED_GROUPS:
+        return False
+    if titled:
+        return True
+    return not (word in COMMON_WORDS or word in NOT_ADDRESSED or NOT_ADDRESSED_ENDING.search(word))
+
+
+def seen_as_name(all_blocks, index, name):
+    """True when another block has the name after a title or, mid-sentence, with
+    its capital: "Exatamente" opens sentences, "Marta" also shows up inside."""
+    inside = re.compile(
+        r"(?:(?<=[a-zß-öø-ÿ]\s)|(?<=,\s)|(?<![\w'’])" + TITLE + r"\s+)"
+        + re.escape(name.split()[0]) + r"(?![\w'’-])"
+    )
+    return any(i != index and inside.search(b["text"]) for i, b in enumerate(all_blocks))
+
+
+def address_names(text, before, known):
+    """(name, start, end, needs_answer) of who the opening of text asks, or None.
+
+    before is what the previous speaker said. A name with only a comma after it
+    ("X, ...") needs a question before it when it has a title, and without one
+    an offer of questions, a known name and the previous speaker's answer:
+    after any other question "Informatics, we could" is no address."""
+    tail = before.rstrip()[-OFFER_TAIL:]
+    offered = bool(OFFER.search(tail))
+    lead = ADDRESSED_LEAD.match(text).end()
+    # The lead may stop inside a title ("Só" in "Só, Dr. X"): person() skips titles.
+    name, end = person(text, lead)
+    if name:
+        titled = text[lead:end] != name
+        if addressable(text, lead, name, titled):
+            cue = DOUBT_AFTER.match(text, end) or DOUBT_ASK.match(text, end)
+            if cue:
+                return name, lead, cue.end(), False
+            if (
+                re.match(r"\s*,", text[end:])
+                and not CALLS_AFTER.match(text, end)
+                and ((offered or tail.endswith("?")) if titled else (offered and known(name)))
+            ):
+                return name, lead, end, not titled
+    cue = DOUBT_BEFORE.match(text, lead)
+    # The lead takes "Só" and "Mais" may open the sentence: both are in the cue.
+    if cue:
+        name, end = person(text, cue.end())
+        if (
+            name
+            and addressable(text, cue.end(), name, text[cue.end():end] != name)
+            and not ASKED_BY.match(text, end)
+        ):
+            return name, cue.start(), end, bool(cue["to"])
+    return None
+
+
+def addressed(all_blocks, index, lowercase=False):
+    """(previous speaker, suggestion, they speak next) for this block, or None."""
+    block = all_blocks[index]
+    if not block["mostly_own"] or mostly_cjk(block["text"]):
+        return None
+    asker, position, others = block["speaker_id"], index - 1, set()
+    while position >= 0 and not all_blocks[position]["eligible"]:
+        others.add(all_blocks[position]["speaker_id"])
+        position -= 1
+    if position < 0:
+        return None
+    previous = all_blocks[position]
+    if previous["speaker_id"] == asker or others - {None, asker, previous["speaker_id"]}:
+        return None
+    ended, begins = previous["end_seconds"], block["start_seconds"]
+    if ended is None or begins is None or not 0 <= begins - ended <= ADDRESSED_SECONDS:
+        return None
+    # In a transcript without capitals, a capital is already a sign of a name.
+    found = address_names(
+        block["text"],
+        previous["text"],
+        lambda name: lowercase or seen_as_name(all_blocks, index, name),
+    )
+    if not found:
+        return None
+    name, start, end, needs_answer = found
+    opening = folded(re.sub(r"[^\w\s]", " ", previous["text"][:THANKS_ADDRESSEE_OPENING]))
+    if folded(name)[0] in opening:
+        return None
+    following = next(
+        (b for b in all_blocks[index + 1 :] if b["eligible"] and b["speaker_id"] != asker), None
+    )
+    answers = bool(following) and following["speaker_id"] == previous["speaker_id"]
+    if needs_answer and not answers:
+        return None
+    item = suggestion(name, None, "duvida", block, start, end, confidence="media")
+    return (previous["speaker_id"], item, answers) if item else None
+
+
+def addressed_into(found, addresses):
+    """Add the names of addressed questions where no other cue has a say.
+
+    addresses: {speaker: [(asker, item, answers)]}. Two names for one speaker,
+    or a name that another cue gives to someone else, give nothing. High
+    confidence when the same asker does it ADDRESSED_MANY times and the
+    speaker answers each time."""
+    for speaker, rows in addresses.items():
+        items = [item for _, item, _ in rows]
+        own = found.setdefault(speaker, [])
+        if any(item["name"] for item in own):
+            continue
+        if any(not same_person(items[0]["name"], item["name"]) for item in items):
+            continue
+        if any(
+            item["name"] and same_person(item["name"], items[0]["name"])
+            for other, theirs in found.items()
+            if other != speaker
+            for item in theirs
+        ):
+            continue
+        best = dict(items[0])
+        best["name"] = max((item["name"] for item in items), key=len)
+        best["segment_ids"] = list(dict.fromkeys(x for item in items for x in item["segment_ids"]))
+        askers = [asker for asker, _, answers in rows if answers]
+        if any(askers.count(asker) >= ADDRESSED_MANY for asker in askers):
+            best["confidence"] = "alta"
+        own.append(best)
+
+
+# ---------------------------------------------------------------------------
 # Grammatical gender in Portuguese: never creates or removes a suggestion.
 # (8) The speaker's own first-person forms ("obrigada", "estou cansada",
 # "eu mesma"): a gender when GENDER_MIN agree and none disagrees.
@@ -1976,9 +2184,13 @@ def speaker_suggestions(turns):
     """{"suggestions": {speaker_id: [suggestion, ...]}, "conflicts": [...]}."""
     all_blocks = blocks(turns or [])
     lowercase = lowercase_transcript(turns or [])
-    found, floor, calls, mentioned, asked = {}, {}, [], {}, {}
+    found, floor, calls, mentioned, asked, addresses = {}, {}, [], {}, {}, {}
     exchanges = {"cumprimento": {}, "despedida": {}}
     for index, block in enumerate(all_blocks):
+        address = addressed(all_blocks, index, lowercase)
+        if address:
+            speaker, item, answers = address
+            addresses.setdefault(speaker, []).append((block["speaker_id"], item, answers))
         if not block["eligible"]:
             continue
         found.setdefault(block["speaker_id"], []).extend(
@@ -2016,6 +2228,7 @@ def speaker_suggestions(turns):
             if clash:
                 conflicts.append({"type": kind, "value": clash, "speakers": [speaker]})
     questions_into(found, asked)
+    addressed_into(found, addresses)
     found = {speaker: deduplicated(items) for speaker, items in found.items()}
 
     # Talking about X in the third person rules X out for this speaker.
