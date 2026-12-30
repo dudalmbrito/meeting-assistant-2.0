@@ -88,7 +88,7 @@ def preserve_failed_upload(path, output, outcome):
 def run_audio(source, work, mid, cancel, stage, publish):
     root = legacy.source_root()
     supervisor = legacy.Supervisor(
-        work, cancel, legacy.vulkan(root)["gpu_identity"]["uuid"]
+        work, cancel, legacy.gpu_uuid(root)
     )
     commands = root / FFMPEG
     stage("decoding", "Validando e normalizando áudio")

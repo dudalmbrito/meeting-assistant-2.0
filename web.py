@@ -29,6 +29,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 import app as core
+import mover_gpu
 import mover_mvp as mover
 from mover_asr_quality import assess
 from mover_call_audio import DEFAULT_OUTPUT, CallMixer, SystemAudio, list_outputs
@@ -436,6 +437,7 @@ class Runner:
         self.translation_job = None
         self.translation_pending = {}
         self.auto_translate = True
+        self.card = None
 
     # ---- infra
     def reserve(self):
@@ -475,10 +477,14 @@ class Runner:
                 self._terminal("cancelled")
             except Exception as e:
                 log.error("Meeting job failed. Exception type: %s", type(e).__name__)
-                self.bus.status(
-                    "Falha no processamento. Consulte os arquivos e a recuperação."
-                )
-                self._terminal("error", error=type(e).__name__)
+                if isinstance(e, mover_gpu.ResourceError):
+                    self.bus.status(str(e))
+                    self._terminal("error", reason="resource", error=str(e))
+                else:
+                    self.bus.status(
+                        "Falha no processamento. Consulte os arquivos e a recuperação."
+                    )
+                    self._terminal("error", error=type(e).__name__)
             finally:
                 self.rec = None
                 self.release()
@@ -1325,9 +1331,15 @@ def info():
 
     ok, msg = product_runtime_status()
     try:
-        _, model, _ = deployment()
+        profile, model, _ = deployment()
     except (OSError, ValueError, KeyError):
         model = "LLM indisponível"
+    else:
+        # While a job runs, the model itself fills the card: keep the last answer.
+        if not runner.busy or runner.card is None:
+            runner.card = mover_gpu.describe(profile)
+        usable, card = runner.card
+        ok, msg = ok and usable, f"{msg} · {card}" if usable else card
     try:
         devs, default = core.list_input_devices()
         mics = [{"id": i, "name": n} for i, n in devs]

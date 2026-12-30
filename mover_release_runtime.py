@@ -1,6 +1,7 @@
 """Runtime-only helpers extracted unchanged from the tested E11-D transport and preflight."""
 
 import json
+import re
 import time
 from pathlib import Path
 from mover_mvp import CONTEXT, HEADROOM, MAX_CALLS, RESERVED, source_root
@@ -290,6 +291,13 @@ class BudgetServer(ConditionServer):
         return overview_from_ledger(OverviewOnly(), ledger)
 
 
+# The overview sometimes copies ledger numbers into its prose: "(ref:1, ref:2)".
+REF_MARK = re.compile(
+    r"\s*[(\[（【]\s*refs?\b[\s.:：]*\d(?:[\d\s,;.:：、–-]|refs?\b|\be\b|\band\b|和)*[)\]）】]",
+    re.IGNORECASE,
+)
+
+
 def overview_from_ledger(server, ledger):
     data = [
         {"ref": index, "text": item["text"], "category": item["category"]}
@@ -305,6 +313,9 @@ def overview_from_ledger(server, ledger):
     raw, _ = server.generate(messages, SYNTHESIS)
     result = json.loads(raw)
     refs = result["refs"]
+    for key in ("summary", "title"):
+        if isinstance(result[key], str):
+            result[key] = REF_MARK.sub("", result[key])
     if (
         not isinstance(result["summary"], str)
         or not result["summary"].strip()

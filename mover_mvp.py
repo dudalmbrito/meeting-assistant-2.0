@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 
+import mover_gpu
 from mover_process import windows_worker_job
 
 TARGET = Path(__file__).resolve().parent
@@ -89,6 +90,13 @@ def vulkan(root):
         },
     )
     return json.loads(path.read_bytes())
+
+
+def gpu_uuid(root):
+    """The card to use in this computer; the tested one when it is present."""
+    tested = vulkan(root)["gpu_identity"]["uuid"]
+    card = mover_gpu.select(tested)
+    return card.uuid if card else tested
 
 
 def runtime_status():
@@ -177,16 +185,23 @@ class Supervisor:
         monitor = bool(minimum_free or monitor_resources)
         before = gpu_snapshot(self.gpu_uuid) if monitor else None
         available = host_free() if monitor else None
-        if minimum_free and (
-            before is None
-            or before["free_mib"] * 2**20 < minimum_free
-            or available is None
-            or available < 8 * 2**30
-            or shutil.disk_usage(self.work).free < 5 * 2**30
-        ):
-            raise RuntimeError(
-                f"{stage}: preflight de RAM, VRAM ou disco insuficiente."
-            )
+        if minimum_free:
+            problem = None
+            if before is None:
+                problem = mover_gpu.NO_CARD
+            elif before["free_mib"] * 2**20 < minimum_free:
+                problem = (
+                    f"A placa tem {before['free_mib']} MiB livres e precisa de "
+                    f"{minimum_free // 2**20} MiB. Feche outros programas."
+                )
+            elif available is None or available < 8 * 2**30:
+                problem = (
+                    "É preciso ter 8 GB de memória RAM livre. Feche outros programas."
+                )
+            elif shutil.disk_usage(self.work).free < 5 * 2**30:
+                problem = "É preciso ter 5 GB livres no disco."
+            if problem:
+                raise mover_gpu.ResourceError(problem)
         started = time.monotonic()
         flag = threading.Event()
         samples = [before] if before else []
@@ -357,7 +372,7 @@ def transcript_rows(result, turns=()):
 def run_audio(source, work, mid, cancel, stage, publish):
     root = source_root()
     binding = selection(root)
-    device = vulkan(root)["gpu_identity"]["uuid"]
+    device = gpu_uuid(root)
     supervisor = Supervisor(work, cancel, device)
     tx = binding["transcription"]
     worker_python = verify(root, tx["runtime"])
@@ -540,7 +555,7 @@ def provisional_transcriber(work, cancel, configuration):
     }
     config_path = work / "live-config.json"
     config_path.write_text(json.dumps(setup), encoding="utf-8")
-    supervisor = Supervisor(work, cancel, vulkan(root)["gpu_identity"]["uuid"])
+    supervisor = Supervisor(work, cancel, gpu_uuid(root))
     args = [
         verify(root, binding["runtime"]),
         "-B",

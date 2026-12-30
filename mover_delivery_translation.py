@@ -508,9 +508,9 @@ def prepare_languages(
     save_translation_state(files, revision, states, token)
     notify()
     try:
-        _, _, record = deployment(verify_bytes=True)
+        profile, _, record = deployment(verify_bytes=True)
         with server_factory(
-            work, cancel, 0.1, alternate=record, measure=True
+            work, cancel, 0.1, alternate=record, measure=True, profile=profile
         ) as server:
             for target in targets:
                 if cancel.is_set():

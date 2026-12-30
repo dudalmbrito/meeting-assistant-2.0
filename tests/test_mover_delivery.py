@@ -116,8 +116,8 @@ class DeliveryTests(unittest.TestCase):
                     patch.object(audio, "selection", return_value=binding),
                     patch.object(
                         audio,
-                        "vulkan",
-                        return_value={"gpu_identity": {"uuid": "fixture"}},
+                        "gpu_uuid",
+                        return_value="fixture",
                     ),
                     patch.object(audio, "verify", return_value=work / "python.exe"),
                     patch.object(audio, "Supervisor") as supervisor,
