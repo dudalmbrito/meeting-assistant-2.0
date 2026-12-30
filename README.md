@@ -3,7 +3,7 @@
 A interface web local grava ou recebe áudio, transcreve com Whisper M02/W04,
 atribui falantes com Nemotron L04b Vulkan Q8_0 e produz uma minuta revisável.
 O perfil provisório padrão é **Qwen3.5-9B Q4_K_M**, com llama.cpp b12464 Vulkan,
-offload completo, raciocínio desativado, 8.192 tokens de contexto e temperatura
+modelo inteiro na placa quando ele cabe, raciocínio desativado, 8.192 tokens de contexto e temperatura
 0,1. A representação é sequence-v1. O fluxo E11-D extrai achados com evidências
 e gera uma visão geral em uma segunda chamada.
 
@@ -34,8 +34,25 @@ Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automati
 artefatos locais e não carrega modelos.
 Para escolher um modelo menor, defina **qwen35-4b** explicitamente antes de
 iniciar. Para restaurar o fluxo antigo, escolha **legacy-qwen3-4b**. A seleção
-não muda automaticamente após falha de recurso ou verificação. Consulte o
+do modelo não muda automaticamente após falha de recurso ou verificação. Consulte o
 [relatório de entrega](docs/MOVER_MVP_INTEGRATION.md) para as limitações do perfil menor.
+
+### Placa de vídeo e modo leve
+
+É preciso ter uma placa NVIDIA com o driver instalado: a transcrição usa CUDA.
+Antes de cada ata ou tradução, o app consulta o `nvidia-smi`, vê a memória livre
+e escolhe quanto do Qwen3.5-9B fica na placa. O resto fica na memória RAM.
+
+| Memória livre na placa | Camadas na placa | Tempo da ata no PC de teste |
+|---|---|---|
+| 6.055 MiB ou mais | todas (33) | 1x |
+| 4.564 MiB ou mais | 22 | cerca de 2x |
+| 3.075 MiB ou mais | 11 | cerca de 3x |
+| menos que isso | a ata não começa e o app explica o motivo | |
+
+Os limites somam a memória medida em 30/12/2026 e uma folga de 768 MiB. O texto
+da ata pode mudar um pouco entre as três divisões. Para ensaiar uma placa menor,
+defina `MOVER_GPU_FREE_MIB` (por exemplo, `5000`) antes de iniciar o app.
 
 - O microfone grava WAV antes de solicitar a GPU. A transcrição começa ao parar.
   Áudios retidos podem ser baixados ou recuperados na área de recuperação.

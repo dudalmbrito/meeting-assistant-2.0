@@ -10,11 +10,11 @@ from mover_mvp import (
     TARGET,
     Supervisor,
     file_hash,
+    gpu_uuid,
     selection,
     source_root,
     transcript_rows,
     verify,
-    vulkan,
 )
 
 
@@ -94,7 +94,7 @@ def transcribe_prepared(
 ):
     root = source_root()
     binding = selection(root)
-    device = vulkan(root)["gpu_identity"]["uuid"]
+    device = gpu_uuid(root)
     supervisor = Supervisor(work, cancel, device)
     tx = binding["transcription"]
     worker_python = verify(root, tx["runtime"])

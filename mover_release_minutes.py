@@ -318,8 +318,14 @@ def run(rows, language, work, cancel, status, content_kind):
     if record is None:
         raise ValueError("Use o pipeline legado apenas com rollback explícito.")
     with minutes_server(
-        work, cancel, TEMPERATURE, alternate=record, measure=True
+        work, cancel, TEMPERATURE, alternate=record, measure=True, profile=profile
     ) as server:
+        layers = server.gpu_layers
+        if layers is not None:
+            status(
+                f"Modo leve: {layers} camadas do modelo na placa e o resto na memória "
+                "RAM. A ata demora mais."
+            )
         items, title, report = generate(
             server, rows, language, work, status, content_kind
         )
@@ -332,6 +338,7 @@ def run(rows, language, work, cancel, status, content_kind):
         "context": mover.CONTEXT,
         "temperature": TEMPERATURE,
         "reasoning": "off",
+        "gpu_layers": "all" if layers is None else layers,
     }
     return items, title, report
 

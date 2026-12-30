@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import mover_gpu
 from mover_mvp import (
     ASSISTANT,
     CONTEXT,
@@ -22,6 +23,7 @@ from mover_mvp import (
     RESERVED,
     Cancelled,
     Supervisor,
+    gpu_uuid,
     source_root,
     verify,
     vulkan,
@@ -407,14 +409,27 @@ class OffloadVerificationError(RuntimeError):
     def __init__(self, evidence):
         self.evidence = evidence
         super().__init__(
-            f"Offload Vulkan completo não confirmado ({evidence['offload_status']})."
+            f"Divisão do modelo na placa não confirmada ({evidence['offload_status']})."
         )
+
+
+# A split model answers slowly; the slowest measured call took 67 s on a fast CPU.
+SPLIT_TIMEOUT = 900
 
 
 class LocalServer:
     def __init__(
-        self, port, token, process, cancel, temperature=0.1, *, thinking_kwargs=None
+        self,
+        port,
+        token,
+        process,
+        cancel,
+        temperature=0.1,
+        *,
+        thinking_kwargs=None,
+        gpu_layers=None,
     ):
+        self.gpu_layers = gpu_layers  # None: the whole model must be on the card.
         self.base = f"http://127.0.0.1:{port}"
         self.token = token
         self.process = process
@@ -424,7 +439,18 @@ class LocalServer:
             {"enable_thinking": False} if thinking_kwargs is None else thinking_kwargs
         )
 
+    def placed(self, evidence):
+        """The runtime confirmed exactly the placement that was requested."""
+        if self.gpu_layers is None:
+            return evidence["offload_status"] == "full"
+        return (
+            evidence["offload_status"] == "partial"
+            and evidence["offloaded_layers"] == self.gpu_layers
+        )
+
     def call(self, path, body=None, timeout=300):
+        if self.gpu_layers is not None and path == "/v1/chat/completions":
+            timeout = max(timeout, SPLIT_TIMEOUT)
         args = None if body is None else json.dumps(body, ensure_ascii=False).encode()
         request = urllib.request.Request(
             self.base + path,
@@ -472,7 +498,7 @@ class LocalServer:
             try:
                 if self.call("/health", timeout=2).get("status") == "ok":
                     evidence = offload_evidence(log.read_bytes())
-                    if evidence["offload_status"] == "full":
+                    if self.placed(evidence):
                         return evidence
                     if log_deadline is None:
                         log_deadline = min(deadline, time.monotonic() + 2)
@@ -486,7 +512,7 @@ class LocalServer:
             self.cancel.wait(0.2)
         if log_deadline is not None:
             evidence = offload_evidence(log.read_bytes())
-            if evidence["offload_status"] == "full" and self.process.poll() is None:
+            if self.placed(evidence) and self.process.poll() is None:
                 return evidence
             raise OffloadVerificationError(evidence)
         raise TimeoutError("llama-server não ficou pronto em 90 s.")
@@ -1172,9 +1198,13 @@ def legacy_minutes(items):
 
 
 @contextmanager
-def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
+def minutes_server(
+    work, cancel, temperature, *, alternate=None, measure=False, profile=None
+):
+    """Start the local model. A profile with measured placements may split it."""
     root = source_root()
     manifest = vulkan(root)
+    layers = None
     if alternate is None:
         model = verify(root, manifest["model"])
         verified = {
@@ -1189,7 +1219,13 @@ def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
         executable = Path(alternate["runtime"]["root"]) / "llama-server.exe"
         model = Path(alternate["root"]) / alternate["weight"]
         minimum_free = alternate["minimum_free_bytes"]
-        devices = ["--device", "Vulkan0"]
+        card = mover_gpu.select(manifest["gpu_identity"]["uuid"])
+        if card is None:
+            raise mover_gpu.ResourceError(mover_gpu.NO_CARD)
+        if profile in mover_gpu.PLACEMENTS:
+            layers, needed = mover_gpu.placement(profile, card)
+            minimum_free = needed * 2**20
+        devices = ["--device", mover_gpu.vulkan_device(executable, card)]
         thinking = {}  # --reasoning off sets the native template default.
     port = port_number()
     token = secrets.token_urlsafe(24)
@@ -1210,7 +1246,7 @@ def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
         "--parallel",
         "1",
         "-ngl",
-        "999",
+        "999" if layers is None else str(layers),
         "-t",
         "4",
         "-c",
@@ -1229,7 +1265,7 @@ def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
         ),
         *devices,
     ]
-    supervisor = Supervisor(work, cancel, manifest["gpu_identity"]["uuid"])
+    supervisor = Supervisor(work, cancel, gpu_uuid(root))
     started = time.monotonic()
     with supervisor.process(
         "qwen",
@@ -1238,7 +1274,13 @@ def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
         minimum_free=minimum_free,
     ) as (process, log):
         server = LocalServer(
-            port, token, process, cancel, temperature, thinking_kwargs=thinking
+            port,
+            token,
+            process,
+            cancel,
+            temperature,
+            thinking_kwargs=thinking,
+            gpu_layers=layers,
         )
         evidence = None
         try:
@@ -1255,7 +1297,11 @@ def minutes_server(work, cancel, temperature, *, alternate=None, measure=False):
                             **evidence,
                             "placement": "Vulkan"
                             if evidence["offload_status"] == "full"
-                            else "unverified",
+                            else (
+                                "Vulkan+CPU"
+                                if server.placed(evidence)
+                                else "unverified"
+                            ),
                             "jinja_explicit": alternate is not None,
                             "thinking_kwargs": thinking,
                             "reasoning_budget": 0,

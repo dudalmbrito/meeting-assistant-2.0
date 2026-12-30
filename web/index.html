@@ -1010,7 +1010,7 @@ function onEvent(ev) {
       break;
     case "phase":
       if (!live) return; live.phase = ev.phase; Object.assign(live, ev.extra || {});
-      if (ev.phase === "error") live.status = ev.extra?.reason === "asr_degenerate" ? t("asrDegenerate") : t("jobInterrupted");
+      if (ev.phase === "error") live.status = ev.extra?.reason === "asr_degenerate" ? t("asrDegenerate") : ev.extra?.reason === "resource" ? ev.extra.error : t("jobInterrupted");
       if (view.mode === "live") { renderProgressLive(); renderHeaderLive(); if (!live.lines?.length)renderTranscript([],true,live.transcript_partial); if (!live.ata) renderAta(null, ataPlaceholder()) }
       if (ev.phase === "error") toast(ev.extra?.reason === "asr_degenerate" ? t("asrDegenerate") : (ev.extra?.error || t("jobError")), true);
       if (["done","partial","error","cancelled","empty"].includes(ev.phase)) {
