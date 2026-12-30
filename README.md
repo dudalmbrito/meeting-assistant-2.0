@@ -1,6 +1,11 @@
-# Meeting Assistant — MOVER MVP local
+# Meeting Assistant 2.0 — MOVER MVP local
 
-A interface FastAPI de Leonardo continua em `web.py`. Neste ramo experimental, o fluxo normal usa M02 CUDA, Nemotron Vulkan e Qwen3 via llama.cpp Vulkan, com os modelos já adquiridos no checkout MOVER. O fluxo funciona localmente sem Ollama ou serviços externos.
+A interface web local grava ou recebe áudio, transcreve com Whisper M02/W04,
+atribui falantes com Nemotron L04b Vulkan Q8_0 e produz uma minuta revisável.
+O perfil provisório padrão é **Qwen3.5-9B Q4_K_M**, com llama.cpp b12464 Vulkan,
+offload completo, raciocínio desativado, 8.192 tokens de contexto e temperatura
+0,1. A representação é sequence-v1. O fluxo E11-D extrai achados com evidências
+e gera uma visão geral em uma segunda chamada.
 
 ## Executar no Windows
 
@@ -10,19 +15,56 @@ Coloque este repositório e o checkout MOVER (`MeetingAssistant`) lado a lado, e
 2. chave `"mover_root"` no `config.json` (caminho absoluto ou relativo a esta pasta, por exemplo `"../MeetingAssistant"`);
 3. padrão: a pasta irmã `..\MeetingAssistant`.
 
-`run_web.bat` usa o Python de `%MOVER_ROOT%\.venv-diarization`; defina `MOVER_PYTHON` para apontar outro interpretador. Equivalente manual no PowerShell, a partir desta pasta:
+`run_web.bat` usa o Python de `%MOVER_ROOT%\.venv-diarization`; defina `MOVER_PYTHON` para apontar outro interpretador. Equivalente manual no PowerShell, a partir desta pasta, com a verificação de artefatos do release:
 
-```powershell
+~~~powershell
 $env:MOVER_ROOT = (Resolve-Path ..\MeetingAssistant).Path
-& "$env:MOVER_ROOT\.venv-diarization\Scripts\python.exe" -B .\web.py
-```
+# Use the local, already verified receipt and installed microphone packages.
+$env:MOVER_MINUTES_PREFLIGHT = '<path-to-local-preflight-receipt>'
+$env:MOVER_MEETING_DIR = Join-Path $env:LOCALAPPDATA 'MOVER\meetings'
+$env:MOVER_MINUTES_PROFILE = 'qwen35-9b'
+$py = Join-Path $env:MOVER_ROOT '.venv-diarization\Scripts\python.exe'
 
-Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automaticamente. `config.json` controla a porta, diretório de saída, idioma da ata e parâmetros de captura. A seleção dos modelos e o perfil final não vêm do arquivo legado. O launcher não instala pacotes.
+& $py -B -m mover_release_minutes --preflight
+if ($LASTEXITCODE) { throw 'A verificação de artefatos falhou.' }
+& $py -B .\web.py
+~~~
 
-- **Abrir áudio** gera transcrição, atribuição anônima e ata. O histórico e os arquivos de texto, Markdown e JSON permanecem disponíveis.
-- **Microfone** depende de `sounddevice` no ambiente escolhido, além de um dispositivo de entrada. A transcrição ao vivo é provisória. Ao parar, o áudio gravado passa pelo processamento final. O microfone aguarda validação em um ambiente com essa dependência.
-- **Importar texto ou regerar ata** funciona com entradas anteriores. Quando disponível, a transcrição estruturada conserva a atribuição e os IDs. Um TXT legado entra como texto sem atribuição acústica verificável.
+Abra [127.0.0.1:8765](http://127.0.0.1:8765/) se o navegador não abrir automaticamente. `config.json` controla a porta, diretório de saída, idioma da ata e parâmetros de captura. O launcher não instala pacotes. A verificação lê hashes dos
+artefatos locais e não carrega modelos.
+Para escolher um modelo menor, defina **qwen35-4b** explicitamente antes de
+iniciar. Para restaurar o fluxo antigo, escolha **legacy-qwen3-4b**. A seleção
+não muda automaticamente após falha de recurso ou verificação. Consulte o
+[relatório de entrega](docs/MOVER_MVP_INTEGRATION.md) para as limitações do perfil menor.
 
-As pastas ignoradas de saída guardam áudio PCM, transcrição original e normalizada, RTTM e correções, telemetria e atas. Use apenas gravações autorizadas. Os IDs de evidência na ata apontam para as unidades originais. Sobreposições, transições e cobertura incompleta podem deixar os falantes sem atribuição. Nomes, prazos e decisões precisam de revisão humana.
+- O microfone grava WAV antes de solicitar a GPU. A transcrição começa ao parar.
+  Áudios retidos podem ser baixados ou recuperados na área de recuperação.
+- Os achados, suas citações e a visão geral ficam separados. Reuniões longas
+  usam extração sequencial limitada, ainda sem validação. O aplicativo marca
+  saídas parciais quando o processamento ou a síntese ficam incompletos.
+- Identifique falantes e corrija ações, prazos e responsáveis na versão da ata.
+  O áudio e as evidências originais permanecem associados aos IDs estáveis.
+- A ata começa como minuta. Revise os fatos e referências, confirme os campos
+  de ações e use **Publicar como final**. Novas edições exigem nova revisão.
+  Atas parciais permanecem como minutas.
+- Os dados de reuniões ficam na pasta privada configurada. A validação de
+  permissões é um aviso para revisão pelo operador ou pela equipe de TI.
+  Use somente gravações autorizadas.
 
-O alvo de desenvolvimento é a RTX A2000 12 GB. A avaliação anterior de 4 GB para a arquitetura original não se aplica a este MVP. O empacotamento antigo de desktop aguarda validação neste ramo. Veja o [relatório da integração](docs/MOVER_MVP_INTEGRATION.md).
+O [checklist de 30 minutos](docs/MOVER_MVP_INTEGRATION.md#validação-do-operador)
+cobre captura física, processamento local, revisão e exportação.
+
+## Revisão, idioma e exportação
+
+Automático utiliza W04. Português, English e 简体中文 ativam o perfil de
+decodificação explícita M02 para áudio monolíngue; fala mista pode perder
+qualidade. As lacunas de texto e de tempo são indicadas separadamente.
+
+A ata original aparece primeiro. Os outros dois idiomas são preparados em segundo plano usando os achados da versão salva. A troca de idioma usa o cache e não executa inferência. Use Preparar idiomas para atas antigas. Correções salvas invalidam o cache e agendam a atualização.
+Revise a fidelidade semântica e os nomes antes de distribuir. PDF utiliza o navegador Chromium local (configurável por MOVER_PDF_BROWSER); DOCX não requer Word. O menu Exportar possui um apêndice opcional de evidências.
+Markdown e JSON continuam disponíveis. Nenhum exportador solicita inferência.
+
+A extração sequencial é limitada a 16 janelas; a duração suportada depende
+da densidade de tokens. Não há capacidade fixa garantida em minutos.
+
+A interface organiza a revisão em visão geral, transcrição, participantes e plano de ação. Correções manuais do resumo, achados e ações preservam os resultados originais.
