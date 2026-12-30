@@ -239,6 +239,34 @@ class RedesignTests(unittest.TestCase):
             self.assertEqual(ready.status_code, 200)
             start.assert_called_once_with("fixture", revision)
 
+    def test_whole_recording_plays_and_seeks(self):
+        import wave
+        from fastapi.testclient import TestClient
+
+        web = isolated_web(self)
+        files = web.runner.files("fixture")
+        fixture(files)
+        headers = {"host": f"127.0.0.1:{web.PORT}"}
+        client = TestClient(web.api)
+        url = "/api/meetings/fixture"
+        self.assertFalse(client.get(url, headers=headers).json()["playback_available"])
+        self.assertEqual(client.get(url + "/audio", headers=headers).status_code, 404)
+        with wave.open(str(files.file("gravacao.wav")), "wb") as wav:
+            wav.setparams((1, 2, 8000, 0, "NONE", ""))
+            wav.writeframes(bytes(range(200)) * 8)
+        # The transcript names a work copy that no longer exists.
+        saved_path = files.file("transcript.json")
+        saved = json.loads(saved_path.read_text("utf-8")) if saved_path.is_file() else {}
+        saved["source_work"] = "fixture-gone"
+        saved["audio"] = {"processing_path": "fixture-gone/normalized.wav"}
+        saved_path.write_text(json.dumps(saved), "utf-8")
+        self.assertTrue(client.get(url, headers=headers).json()["playback_available"])
+        whole = client.get(url + "/audio", headers=headers).content
+        # Browsers can only jump to a time when the server answers in ranges.
+        part = client.get(url + "/audio", headers={**headers, "range": "bytes=100-149"})
+        self.assertEqual(part.status_code, 206)
+        self.assertEqual(part.content, whole[100:150])
+
     def test_audio_reprocess_dispatch_requires_existing_playback(self):
         import wave
         from fastapi.testclient import TestClient
