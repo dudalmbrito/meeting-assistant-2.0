@@ -310,7 +310,11 @@ def capture_wav(recorder, cancel):
             if cancel.is_set() or not recorder.thread.is_alive():
                 break
             stream = getattr(recorder, "stream", None)
-            if stream is not None and not stream.active:
+            if (
+                stream is not None
+                and not stream.active
+                and not getattr(recorder, "survives_mic_loss", False)
+            ):
                 raise RuntimeError("O dispositivo de áudio parou durante a gravação.")
     finally:
         recorder.stop()

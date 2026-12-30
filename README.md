@@ -39,6 +39,12 @@ não muda automaticamente após falha de recurso ou verificação. Consulte o
 
 - O microfone grava WAV antes de solicitar a GPU. A transcrição começa ao parar.
   Áudios retidos podem ser baixados ou recuperados na área de recuperação.
+- **Capturar chamada** grava junto o microfone e o som que sai do computador
+  (Meet, WeCom ou outro aplicativo), pelo loopback do próprio Windows, sem
+  instalar nada. Escolha a saída em que você ouve a chamada e use fone: em
+  caixas de som, a voz dos outros também entra pelo microfone. O microfone é
+  gravado mesmo com você no mudo na chamada, e qualquer outro som da mesma
+  saída também entra. Avise os participantes antes de gravar.
 - Os achados, suas citações e a visão geral ficam separados. Reuniões longas
   usam extração sequencial limitada, ainda sem validação. O aplicativo marca
   saídas parciais quando o processamento ou a síntese ficam incompletos.
