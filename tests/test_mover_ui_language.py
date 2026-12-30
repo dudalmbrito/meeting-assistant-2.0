@@ -108,6 +108,24 @@ assert.equal(t("unknown.key"), "unknown.key");
 """,
         )
 
+    def test_playing_turn_is_the_last_one_started_and_not_finished(self):
+        begin = self.page.index("function playingTurn(")
+        finish = self.page.index("function markPlaying(", begin)
+        run_node(
+            self,
+            'const assert = require("node:assert/strict");'
+            + self.page[begin:finish]
+            + """
+const turns = [{start_seconds:0, end_seconds:5}, {start_seconds:4, end_seconds:8},
+               {start_seconds:null}, {start_seconds:10, end_seconds:12}];
+assert.equal(playingTurn(turns, 2), 0);
+assert.equal(playingTurn(turns, 4.5), 1);
+assert.equal(playingTurn(turns, 9), -1);
+assert.equal(playingTurn(turns, 11), 3);
+assert.equal(playingTurn([], 1), -1);
+""",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

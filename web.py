@@ -1088,7 +1088,10 @@ class Runner:
                 and relative.parts[0] == work
                 and relative.name == "normalized.wav"
             ):
-                return authorized_path(root, root / relative, existing=True)
+                try:
+                    return authorized_path(root, root / relative, existing=True)
+                except (OSError, ValueError):
+                    pass  # The work folder is gone; the recording may remain.
             recording = files.file("gravacao.wav")
             if recording.is_file():
                 return authorized_path(root, recording, existing=True)

@@ -431,7 +431,8 @@ const $ = id => {
     addEventListener(_event, fn){this.click=fn}});
   return nodes.get(id);
 };
-let view, info, posts = 0;
+let view, info, posts = 0, stopped = 0;
+const stopPlayback = () => {stopped++};
 let live = {phase:"uploading"};
 const isBusy = () => false, renderHistory = () => {}, confirm = () => true;
 const store = {get(_k,v){return v}};
@@ -449,6 +450,7 @@ class XMLHttpRequest {
             + """
 showStart();
 assert.equal($("#contentKind").value,"auto");
+assert.equal(stopped,1);
 const pending = upload("/fake", {}, () => {});
 $("#cancelBtn").click();
 pending.then(() => {throw Error("expected abort")}, error => {
